@@ -1,0 +1,229 @@
+// Copyright 2026 Tauric Research
+// SPDX-License-Identifier: Apache-2.0
+import { expect, test } from "bun:test";
+import {
+  boundsOf,
+  breakevensOf,
+  chanceOfGain,
+  forwardOf,
+  greeksOf,
+  impliedVolatility,
+  normal,
+  priceOf,
+} from "../src/compute/options.js";
+import { contractKey, contractOf, expiryDay, underlyingName } from "../src/contracts/option.js";
+import { chanceOfSkill, choose, regimeOf } from "../src/options/auto.js";
+import { managedOf, openable, type Scanned } from "../src/options/desk.js";
+import { forecastVolatility, realisedVolatility, vrpLines, vrpStudy } from "../src/options/vrp.js";
+import type { View } from "../src/paper/broker.js";
+import { marginOf } from "../src/paper/margin.js";
+
+test("contracts are read and written one way", () => {
+  const contract = contractOf("nifty 29dec26 25500 ce");
+  expect(contract).toEqual({ underlying: "NIFTY", expiry: "2026-12-29", strike: 25500, kind: "CE" });
+  expect(contractKey(contract as NonNullable<typeof contract>)).toBe("NFO:NIFTY-29DEC26-25500-CE");
+  expect(contractOf("NFO:M&M-25JAN27-3200-PE")?.underlying).toBe("M&M");
+  expect(contractOf("RELIANCE")).toBeUndefined();
+  expect(expiryDay("29-Dec-2026")).toBe("2026-12-29");
+  expect(underlyingName("series:in.equity_index.nifty_bank")).toBe("BANKNIFTY");
+});
+
+test("prices, implied volatility and Greeks agree with one another", () => {
+  expect(normal(0)).toBeCloseTo(0.5, 6);
+  expect(normal(1.96)).toBeCloseTo(0.975, 4);
+  const [forward, strike, years, volatility] = [25_500, 25_500, 30 / 365, 0.12];
+  const call = priceOf("CE", forward, strike, years, volatility);
+  const put = priceOf("PE", forward, strike, years, volatility);
+  // At the forward a call and a put cost the same: about 0.4 x forward x volatility x root of time.
+  expect(call).toBeCloseTo(put, 6);
+  const rough = 0.3989 * forward * volatility * Math.sqrt(years) * Math.exp(-0.06 * years);
+  expect(Math.abs(call / rough - 1)).toBeLessThan(0.001);
+  expect(impliedVolatility("CE", call, forward, strike, years)).toBeCloseTo(volatility, 5);
+  expect(
+    impliedVolatility("PE", priceOf("PE", forward, 25_000, years, 0.2), forward, 25_000, years),
+  ).toBeCloseTo(0.2, 5);
+  expect(impliedVolatility("CE", 0.01, forward, 20_000, years)).toBeNull();
+  expect(forwardOf(strike, call + 40, put, 0)).toBe(strike + 40);
+  const greeks = greeksOf("CE", forward, strike, years, volatility);
+  const bump = priceOf("CE", forward + 1, strike, years, volatility) - call;
+  expect(greeks.delta).toBeCloseTo(bump, 2);
+  expect(greeks.theta).toBeLessThan(0);
+  expect(greeks.vega).toBeCloseTo(priceOf("CE", forward, strike, years, volatility + 0.01) - call, 1);
+});
+
+test("what a position can make and lose at expiry", () => {
+  const spread = [
+    { kind: "CE" as const, strike: 25_500, quantity: 65 },
+    { kind: "CE" as const, strike: 25_700, quantity: -65 },
+  ];
+  expect(boundsOf(spread)).toEqual({ least: 0, most: 13_000 });
+  expect(breakevensOf(spread, 80 * 65)).toEqual([25_580]);
+  expect(boundsOf([{ kind: "CE", strike: 25_500, quantity: -65 }]).least).toBe(Number.NEGATIVE_INFINITY);
+  expect(boundsOf([{ kind: "PE", strike: 25_500, quantity: -65 }]).least).toBe(-25_500 * 65);
+  // A straddle bought gains beyond either breakeven.
+  const straddle = [
+    { kind: "CE" as const, strike: 25_500, quantity: 1 },
+    { kind: "PE" as const, strike: 25_500, quantity: 1 },
+  ];
+  expect(breakevensOf(straddle, 300)).toEqual([25_200, 25_800]);
+  const chance = chanceOfGain(straddle, 300, 25_500, 7 / 365, 0.1);
+  expect(chance).toBeGreaterThan(0.3);
+  expect(chance).toBeLessThan(0.5);
+  expect(chanceOfGain(spread, 80 * 65, 25_500, 7 / 365, 0.1)).toBeLessThan(0.5);
+});
+
+test("the cash set aside is the most the options sold can lose", () => {
+  const key = (strike: number, kind: string, expiry = "29DEC26") => `NFO:NIFTY-${expiry}-${strike}-${kind}`;
+  expect(marginOf([{ key: key(25_500, "CE"), quantity: 65 }])).toBe(0);
+  expect(marginOf([{ key: key(25_500, "CE"), quantity: -65 }])).toBe(Number.POSITIVE_INFINITY);
+  expect(marginOf([{ key: key(25_000, "PE"), quantity: -65 }])).toBe(25_000 * 65);
+  const condor = [
+    { key: key(25_000, "PE"), quantity: -65 },
+    { key: key(24_800, "PE"), quantity: 65 },
+    { key: key(26_000, "CE"), quantity: -65 },
+    { key: key(26_200, "CE"), quantity: 65 },
+  ];
+  expect(marginOf(condor)).toBe(200 * 65);
+  // A call that expires before the one it should cover does not cover it.
+  expect(
+    marginOf([
+      { key: key(25_500, "CE", "05JAN27"), quantity: -65 },
+      { key: key(25_700, "CE"), quantity: 65 },
+    ]),
+  ).toBe(Number.POSITIVE_INFINITY);
+  // Shares are no part of it, and another underlying's call covers nothing.
+  expect(marginOf([{ key: "XNSE:RELIANCE", quantity: 100 }])).toBe(0);
+});
+
+test("the strategy is chosen by the trend and by what options cost against the market's real moves", () => {
+  // A steady rise of 0.2% a day: realised volatility near nothing, so any straddle is dear.
+  const rising = Array.from({ length: 80 }, (_, i) => 100 * 1.002 ** i);
+  const up = regimeOf(rising, 3, 7);
+  expect(up.trend).toBe("up");
+  expect(up.options).toBe("dear");
+  expect(choose(up).strategy.id).toBe("bull-put-spread");
+  expect(choose({ ...up, options: "cheap" }).strategy.id).toBe("bull-call-spread");
+  expect(choose({ ...up, trend: "down" }).strategy.id).toBe("bear-call-spread");
+  expect(choose({ ...up, trend: "flat" }).strategy.id).toBe("iron-condor");
+  expect(choose({ ...up, trend: "flat", options: "fair" }).strategy.id).toBe("wide-condor");
+  expect(choose({ ...up, trend: "flat", options: "cheap" }).strategy.id).toBe("long-straddle");
+  expect(regimeOf(rising, null, 7).options).toBe("unknown");
+});
+
+test("the chance of skill is the probabilistic Sharpe ratio", () => {
+  // The value quantdesk's risk.probabilistic_sharpe gives for the same returns.
+  const skill = chanceOfSkill([0.1, -0.05, 0.2, 0.03, -0.1, 0.07, 0.01, 0.15, -0.02]);
+  expect(skill?.chance).toBeCloseTo(0.9012657, 4);
+  expect(chanceOfSkill([0.1, 0.2])).toBeNull();
+});
+
+test("an option position is due to close at half its most gain or half its most loss", () => {
+  // A bull put spread of 65: sold the 25700 put at 60, bought the 25300 put at 20: ₹2,600 received, ₹23,400 at risk.
+  const view = (sold: number, bought: number | null) =>
+    ({
+      holdings: [
+        {
+          key: "NFO:NIFTY-05JAN27-25700-PE",
+          name: "",
+          quantity: -65,
+          average: 60,
+          price: sold,
+          value: 0,
+          gain: 0,
+          lot: 65,
+        },
+        {
+          key: "NFO:NIFTY-05JAN27-25300-PE",
+          name: "",
+          quantity: 65,
+          average: 20,
+          price: bought,
+          value: 0,
+          gain: 0,
+          lot: 65,
+        },
+        {
+          key: "XNSE:RELIANCE",
+          name: "",
+          quantity: 10,
+          average: 1200,
+          price: 1300,
+          value: 13000,
+          gain: 1000,
+        },
+      ],
+    }) as unknown as View;
+  const [steady] = managedOf(view(55, 18));
+  expect(steady).toMatchObject({
+    underlying: "NIFTY",
+    expiry: "2027-01-05",
+    target: 1300,
+    stop: -11700,
+    due: null,
+  });
+  expect(steady?.gain).toBeCloseTo(195, 6);
+  expect(managedOf(view(35, 15))[0]?.due).toBe("target");
+  expect(managedOf(view(300, 60))[0]?.due).toBe("stop");
+  expect(managedOf(view(55, null))).toEqual([]);
+});
+
+test("the watcher opens only tradable picks within its budget whose options are clearly dear or cheap", () => {
+  const one = (underlying: string, options: string, implied: number, mostLoss: number, problem?: string) =>
+    ({
+      underlying,
+      pick: {
+        why: "",
+        regime: { trend: "flat", options, realised: 0.2, implied },
+        plan: { underlying, mostLoss, charges: 100, mostGain: 5000, ...(problem ? { problem } : {}) },
+      },
+    }) as unknown as Scanned;
+  const found = [
+    one("FAIR", "fair", 0.21, 5000),
+    one("DEAR", "dear", 0.3, 5000),
+    one("DEARER", "dear", 0.4, 5000),
+    one("CHEAP", "cheap", 0.1, 5000),
+    one("BIG", "dear", 0.5, 20000),
+    one("HELD", "dear", 0.5, 5000),
+    one("UNQUOTED", "dear", 0.5, 5000, "no one offers the 1134 CE now"),
+    { underlying: "FAILED", failed: "no chain" },
+  ];
+  const picks = openable(found, new Set(["HELD"]), 15000);
+  expect(picks.map((pick) => pick.plan.underlying)).toEqual(["DEARER", "CHEAP", "DEAR"]);
+});
+
+test("the premium study: a quiet market keeps the butterfly's premium, and a forecast follows the newest moves", async () => {
+  // Moves of 1% a day, up and down by turns: 15.9% a year.
+  const calm = Array.from({ length: 300 }, (_, i) => 100 * (i % 2 ? 1.01 : 1));
+  expect(realisedVolatility(calm)).toBeCloseTo(Math.log(1.01) * Math.sqrt(252), 6);
+  expect(forecastVolatility(calm)).toBeCloseTo(Math.log(1.01) * Math.sqrt(252), 3);
+  const wild = [...calm.slice(0, 280), ...Array.from({ length: 20 }, (_, i) => 100 * (i % 2 ? 1.04 : 1))];
+  expect(forecastVolatility(wild)).toBeGreaterThan((forecastVolatility(calm) as number) * 2);
+  expect(forecastVolatility(calm.slice(0, 30))).toBeNull();
+
+  // NIFTY flat at 25000 for 120 sessions; the expiry a week after the entry; the money's options at 150 each.
+  const days = Array.from({ length: 120 }, (_, i) =>
+    new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+  );
+  const closes = new Map(days.map((date, i) => [date, 25000 + (i % 2 ? 40 : -40)]));
+  const expiry = days[110] as string;
+  const entered = days[103] as string;
+  const study = await vrpStudy("NIFTY", [expiry], 7, closes, async (contract) =>
+    days.slice(103, 111).map((date, i) => ({
+      date,
+      // At the money they decay to nothing; the wings stay at 5 and end worthless.
+      close: contract.strike === 25000 ? (date === expiry ? 0.05 : 150 - i * 20) : 5,
+      settle: 25000,
+      underlying: 25000,
+      lot: 65,
+    })),
+  );
+  const [week] = study.weeks;
+  expect(week?.entered).toBe(entered);
+  expect(week?.credit).toBeGreaterThan(18000);
+  expect(week?.mostLoss).toBeCloseTo(800 * 65 - (week?.credit ?? 0), 6);
+  expect(week?.held).toBeGreaterThan(17500);
+  expect(week?.how).toBe("target");
+  expect(week?.managed).toBeLessThan(week?.held ?? 0);
+  expect(week?.implied).toBeGreaterThan(week?.after ?? 9);
+  expect(vrpLines(study.weeks)[0]).toMatchObject({ trades: 1, won: 1 });
+});

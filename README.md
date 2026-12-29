@@ -116,7 +116,8 @@ For a known kind of research it follows a skill:
 | Risk      | portfolio review, risk assessment, thesis review                                       |
 
 You can add your own agents and skills as Markdown files ([docs/usage.md](docs/usage.md)). TradingAgents researches
-and answers; it does not place trades.
+and answers; it does not place real trades. For Indian shares it keeps a paper trading account with swing rules,
+option strategies and a live watcher: see the [trading guide](docs/trading-guide.md).
 
 ## Documentation
 

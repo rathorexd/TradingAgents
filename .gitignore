@@ -4,3 +4,6 @@ coverage/
 *.log
 .env
 dist-bin/
+# Access tokens must never be committed.
+*.token
+token.txt

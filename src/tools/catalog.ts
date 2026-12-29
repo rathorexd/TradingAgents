@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 /** The data tools an agent may be given, each with the capability it reads, and the compute tools. */
 import type { Clock } from "../contracts/index.js";
+import { MARKET } from "../contracts/market.js";
 import type { Capabilities, Capability } from "../data/capabilities.js";
 import { calcTool } from "./calc.js";
 import { estimatesTool, ownershipTool, profileTool } from "./company.js";
 import { corporateActionsTool } from "./corporate-actions.js";
 import { correlationTool } from "./correlation.js";
 import { filingSectionTool, filingsTool } from "./filings.js";
+import { describedForIndia } from "./india.js";
 import { indicatorsTool } from "./indicators.js";
 import { findInstrumentTool } from "./instruments.js";
 import { macroSeriesTool } from "./macro.js";
 import { marketsTool } from "./markets.js";
 import { articleTool, newsTool } from "./news.js";
 import { optimizePortfolioTool } from "./optimize.js";
+import { optionChainTool, optionPayoffTool } from "./options.js";
 import { portfolioRiskTool } from "./portfolio.js";
 import { predictionMarketsTool } from "./prediction-markets.js";
 import { priceHistoryTool } from "./price-history.js";
@@ -74,6 +77,13 @@ export const DATA_TOOLS: readonly DataToolEntry[] = [
     capability: "predictionMarkets",
     make: (data, clock) => predictionMarketsTool(data.predictionMarkets, clock),
   },
+  // The US setup has no source of options.
+  ...(MARKET === "in"
+    ? ([
+        { name: "option_chain", capability: "options", make: (data) => optionChainTool(data.options) },
+        { name: "option_payoff", capability: "options", make: (data) => optionPayoffTool(data.options) },
+      ] satisfies DataToolEntry[])
+    : []),
 ];
 
 /** The names of the data tools, which agents may name. */
@@ -83,7 +93,10 @@ export function dataToolNames(): string[] {
 
 /** The data tools made from `data`, each with the capability it reads. */
 export function dataTools(data: Capabilities, clock: Clock): [Capability, Tool][] {
-  return DATA_TOOLS.map((entry) => [entry.capability, entry.make(data, clock)]);
+  return DATA_TOOLS.map((entry) => {
+    const tool = entry.make(data, clock);
+    return [entry.capability, MARKET === "in" ? describedForIndia(tool) : tool];
+  });
 }
 
 /** The compute tools: arithmetic and statistics over values and recorded results, read from no source. */

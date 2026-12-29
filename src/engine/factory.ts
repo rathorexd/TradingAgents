@@ -18,8 +18,15 @@ import {
   type RouteName,
 } from "../contracts/index.js";
 import { DEFAULT_LIMITS, type Limits, MODEL, SYNC } from "../contracts/limits.js";
+import { MARKET, MARKET_BRIEF } from "../contracts/market.js";
 import type { Capability, DailyBars, PriceHistory } from "../data/capabilities.js";
 import { DataError } from "../data/errors.js";
+import { NseClient } from "../data/india/http.js";
+import { kiteProvider } from "../data/india/kite.js";
+import { newsProvider } from "../data/india/news.js";
+import { nseProvider } from "../data/india/nse.js";
+import { macroProvider, rbiProvider } from "../data/india/official.js";
+import { yahooIndiaProvider } from "../data/india/yahoo.js";
 import { PolymarketClient } from "../data/polymarket/client.js";
 import { polymarketProvider } from "../data/polymarket/provider.js";
 import { CAPABILITY_LABELS, type KeyFix, type Providers, route } from "../data/router.js";
@@ -31,6 +38,13 @@ import { pageMax } from "../data/tauric/transport.js";
 import { yahooProvider } from "../data/yahoo/provider.js";
 import { ChatGPTAuth } from "../models/chatgpt-auth.js";
 import { type ProviderDeps, providerOf } from "../models/providers.js";
+import { OptionDesk } from "../options/desk.js";
+import { optionStrategyTools } from "../options/tools.js";
+import { PaperBroker } from "../paper/broker.js";
+import { indianMarket } from "../paper/market.js";
+import { paperTools } from "../paper/tools.js";
+import { SwingDesk } from "../swing/desk.js";
+import { swingTools } from "../swing/tools.js";
 import { computeTools, dataTools } from "../tools/catalog.js";
 import type { EvidenceStore } from "../tools/evidence-store.js";
 import { evidenceTool, ToolRegistry } from "../tools/index.js";
@@ -190,14 +204,16 @@ export function createEngine(settings: EngineSettings): Engine {
   // The main agent thinks: it gets that mode's sampling, and the server is told to think when it can be.
   const main: AgentSpec = {
     name: "main",
-    system: mainPrompt({
-      app: APP_NAME,
-      missing: missing.map((capability) => CAPABILITY_LABELS[capability]),
-      keyAdds:
-        Boolean(keyFix) &&
-        missing.length > 0 &&
-        missing.every((capability) => keyFix?.capabilities.has(capability)),
-    }),
+    system: inMarket(
+      mainPrompt({
+        app: APP_NAME,
+        missing: missing.map((capability) => CAPABILITY_LABELS[capability]),
+        keyAdds:
+          Boolean(keyFix) &&
+          missing.length > 0 &&
+          missing.every((capability) => keyFix?.capabilities.has(capability)),
+      }),
+    ),
     tools: tools.map((tool) => tool.name),
     // The question's limits are applied by the engine for each question.
     caps: { steps: limits.question.steps },
@@ -222,7 +238,7 @@ export function createEngine(settings: EngineSettings): Engine {
     const matched = matchTools(spec.tools, available);
     return matched.missing.length
       ? []
-      : [{ ...spec, tools: matched.tools, prompt: withSkills(spec, catalog.skills) }];
+      : [{ ...spec, tools: matched.tools, prompt: inMarket(withSkills(spec, catalog.skills)) }];
   });
   const skills = offeredSkills(agents, catalog.skills);
   return new Engine({
@@ -252,13 +268,49 @@ export function createEngine(settings: EngineSettings): Engine {
           }),
         }
       : {}),
+    ...(settings.dataDir && MARKET === "in"
+      ? {
+          extras: (() => {
+            const given = settings.fetch ? { fetch: settings.fetch } : {};
+            const broker = new PaperBroker(settings.dataDir, indianMarket({ now: clock, ...given }), clock);
+            return [
+              ...paperTools(broker),
+              ...swingTools(
+                new SwingDesk({ now: clock, home: settings.dataDir, ...given }),
+                broker,
+                settings.dataDir,
+              ),
+              ...optionStrategyTools(new OptionDesk({ now: clock, ...given }), broker),
+            ];
+          })(),
+        }
+      : {}),
     ...(settings.session ? { session: settings.session } : {}),
     ...(settings.restore ? { restore: settings.restore } : {}),
     ...(settings.evidence ? { evidence: settings.evidence } : {}),
   });
 }
 
-/** The providers a setup has: Tauric with a key; Yahoo and Polymarket need none. */
+/** An agent's instructions with what it should know of the home market, when there is something to say. */
+function inMarket(prompt: string): string {
+  return MARKET_BRIEF ? `${prompt}\n\n${MARKET_BRIEF}` : prompt;
+}
+
+/** The Indian sources; none needs a key, and Kite answers once its user has signed in. */
+function indianProviders(fetchImpl: typeof globalThis.fetch | undefined, now: Clock): Providers {
+  const given = fetchImpl ? { fetch: fetchImpl } : {};
+  const nse = new NseClient(fetchImpl);
+  return {
+    kite: kiteProvider({ now }),
+    nse: nseProvider(nse, now),
+    yahooIndia: yahooIndiaProvider({ nse, now, ...given }),
+    indiaNews: newsProvider({ nse, now, ...given }),
+    rbi: rbiProvider(given),
+    indiaMacro: macroProvider(given),
+  };
+}
+
+/** The providers a setup has: Tauric with a key; Yahoo, Polymarket and the home market's need none. */
 export function dataProviders(
   settings: Pick<EngineSettings, "tauricKey" | "fetch">,
   clock: Clock = () => new Date(),
@@ -276,6 +328,7 @@ export function dataProviders(
       : {}),
     yahoo: yahooProvider({ now: clock, ...(settings.fetch ? { fetch: settings.fetch } : {}) }),
     polymarket: polymarketProvider(new PolymarketClient(settings.fetch ?? fetch)),
+    ...(MARKET === "in" ? indianProviders(settings.fetch, clock) : {}),
   };
 }
 

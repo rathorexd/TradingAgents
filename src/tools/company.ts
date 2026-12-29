@@ -421,7 +421,9 @@ export function ownershipTool(ownership: Ownership) {
 /** A quarter's 13F holders, largest first, each as its manager filed it. */
 function holderLines(answer: z.output<typeof HOLDERS>, id: string | undefined, room: number): string[] {
   const head = [
-    `${answer.instrument}: institutional holders (13F) for the quarter ending ${answer.quarter ?? "?"}; each line is one manager's report as filed, never summed across managers`,
+    answer.holders[0]?.form === "SHP"
+      ? `${answer.instrument}: shareholding pattern (SEBI) for the quarter ending ${answer.quarter ?? "?"}`
+      : `${answer.instrument}: institutional holders (13F) for the quarter ending ${answer.quarter ?? "?"}; each line is one manager's report as filed, never summed across managers`,
     // What the source covers of the quarter's filing days decides what an empty or short list means.
     ...(answer.complete === null
       ? [

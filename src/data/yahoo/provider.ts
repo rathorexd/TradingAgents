@@ -55,7 +55,7 @@ export type YahooClient = {
     module?: { fetchOptions?: RequestInit },
   ): Promise<YahooChart>;
 };
-type YahooQuote = {
+export type YahooQuote = {
   symbol: string;
   exchange?: string;
   fullExchangeName?: string;
@@ -77,7 +77,7 @@ type YahooQuote = {
   marketCap?: number;
   exchangeTimezoneName?: string;
 };
-type YahooChart = {
+export type YahooChart = {
   meta: {
     symbol: string;
     currency?: string | null;
@@ -117,7 +117,7 @@ export function yahooProvider(
     );
     if (!listing.venues.includes(answer.meta.exchangeName ?? ""))
       throw elsewhere(symbol, answer.meta.fullExchangeName);
-    return bars(answer, window, now());
+    return barsOf(answer, window, now());
   };
   const single = async (symbol: string, call?: Call): Promise<Quote> => {
     const listing = listingOf(symbol);
@@ -127,7 +127,7 @@ export function yahooProvider(
     // An empty answer is how Yahoo says it has no such listing.
     if (!answer) throw new DataError("no_data", `Yahoo has no quote for ${symbol}`, { source: NAME });
     if (!listing.venues.includes(answer.exchange ?? "")) throw elsewhere(symbol, answer.fullExchangeName);
-    return quote(answer);
+    return quoteOf(answer);
   };
   return {
     name: NAME,
@@ -226,7 +226,7 @@ function elsewhere(symbol: string, venue: string | undefined): DataError {
 }
 
 /** A yahoo-finance2 failure as a DataError: unknown symbols are no data; anything else is the source's. */
-async function called<T>(work: () => Promise<T>): Promise<T> {
+export async function called<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (cause) {
@@ -270,7 +270,7 @@ function instrumentOf(raw: {
   };
 }
 
-function quote(raw: YahooQuote): Quote {
+export function quoteOf(raw: YahooQuote): Quote {
   const date = raw.regularMarketTime ? localDate(raw.regularMarketTime, raw.exchangeTimezoneName) : null;
   return {
     instrument: instrumentOf(raw),
@@ -294,7 +294,7 @@ function quote(raw: YahooQuote): Quote {
   };
 }
 
-function bars(answer: YahooChart, { from, to }: { from: string; to: string }, now: Date): DailyBars {
+export function barsOf(answer: YahooChart, { from, to }: { from: string; to: string }, now: Date): DailyBars {
   const zone = answer.meta.exchangeTimezoneName;
   const sessionEnd = answer.meta.currentTradingPeriod?.regular?.end;
   const today = localDate(now, zone);

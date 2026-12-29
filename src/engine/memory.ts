@@ -23,6 +23,7 @@ import {
   type Sampling,
 } from "../contracts/index.js";
 import { MEMORY } from "../contracts/limits.js";
+import { homeKey } from "../contracts/market.js";
 import { DataError } from "../data/errors.js";
 import { parseInstrument } from "../data/instrument-key.js";
 import { DamagedLogError, Lock, LogWriter, readLog } from "../store/index.js";
@@ -177,7 +178,7 @@ export class Memory {
         staged = {
           session: turn.session,
           turn: turn.turn,
-          instrument: instrument.toUpperCase(),
+          instrument: homeKey(instrument.toUpperCase(), { indices: true }),
           rating,
           horizon,
           thesis,
@@ -201,7 +202,7 @@ export class Memory {
       kind: "control",
       parallelSafe: false,
       run: async ({ instrument }, { signal }) => {
-        const symbol = instrument.toUpperCase();
+        const symbol = homeKey(instrument.toUpperCase(), { indices: true });
         await this.settleDue(symbol, signal, turn.emit);
         const { text, entries } = await this.recallText(symbol, today);
         turn.emit({ type: "memory.recalled", entries });
@@ -268,7 +269,7 @@ export class Memory {
   /** Settle this instrument's due decisions, oldest first, a few per call; one process at a time. */
   private async settleDue(symbol: string, signal: AbortSignal, emit: (event: Event) => void): Promise<void> {
     const closes = this.deps.closes;
-    // Observations are taken on a listed security's New York closes against its benchmark; other
+    // Observations are taken on a listed security's closes against the home benchmark; other
     // instruments trade on other calendars and are not observed.
     if (!closes || !observable(symbol)) return;
     const today = dayOf(this.deps.clock());

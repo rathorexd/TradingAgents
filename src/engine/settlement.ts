@@ -8,11 +8,12 @@
  */
 import { addDays, daysBetween, msOf } from "../contracts/index.js";
 import { MEMORY } from "../contracts/limits.js";
+import { HOME_BENCHMARK, MARKET } from "../contracts/market.js";
 
 /** Sessions observed after a decision. Stamped on each decision, so changing it reinterprets none. */
 export const OBSERVATION_SESSIONS = 5;
-/** The benchmark US decisions are compared with. */
-export const BENCHMARK = "SPY";
+/** The benchmark decisions are compared with: the home market's. */
+export const BENCHMARK = HOME_BENCHMARK;
 
 /**
  * One session's close; `final` when the source says it will not change. A session the source lists
@@ -56,7 +57,7 @@ type Unsettled =
 /**
  * The outcome of a decision made on `effective`, from the closes of the instrument and the
  * benchmark, as of `today`. It enters at the first close after the instant it was `decidedAt`, on the
- * benchmark's New York calendar. A gap is waited for from the exit session.
+ * benchmark's calendar. A gap is waited for from the exit session.
  */
 export function settle(
   effective: string,
@@ -126,11 +127,16 @@ export function closesRange(
   return { from: effective, to: to < today ? to : today };
 }
 
+/** When the home market's regular session ends on `date`: 15:30 in India, or New York's close. */
+function closeOf(date: string): number {
+  return MARKET === "in" ? Date.parse(`${date}T10:00:00Z`) : newYorkClose(date);
+}
+
 /**
  * When a US session's regular trading ends, in milliseconds: 16:00 in New York, or 13:00 on the days
  * the exchange closes early (the day after Thanksgiving, July 3 and December 24, when they trade).
  */
-function closeOf(date: string): number {
+function newYorkClose(date: string): number {
   const winter = Date.parse(`${date}T21:00:00Z`);
   const hour = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",

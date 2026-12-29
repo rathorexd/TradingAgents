@@ -60,6 +60,8 @@ export type EngineOptions = {
   summarySampling?: Sampling;
   /** Notes, decisions and lessons kept across sessions; none unless given. */
   memory?: Memory;
+  /** Tools only the main agent has, such as the paper trading account's; none unless given. */
+  extras?: readonly Tool[];
   /** What a question and its agents may use; the defaults (step guards only) unless given. */
   limits?: Limits;
   /** Tools every agent has besides its data tools (compute, the evidence tool); none unless given. */
@@ -311,7 +313,7 @@ export class Engine {
       turn,
       emit: emitAside,
     });
-    const tools = [...runtime.tools(), ...(memory?.tools ?? [])];
+    const tools = [...runtime.tools(), ...(memory?.tools ?? []), ...(this.options.extras ?? [])];
     const data = new Set(registry.list().map((tool) => tool.name));
     // The main agent's context: its prompt, the skills it may load, the user's saved notes and the turn's dates.
     const specWith = (notes: string) => ({

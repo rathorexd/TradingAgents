@@ -47,7 +47,11 @@ import { type Args, EXIT_USAGE, misuseOf, parse, USAGE } from "./args.js";
 import type { ChatControls } from "./ChatApp.js";
 import { FlowCancelledError } from "./form/form-ui.js";
 import { openChat, type RunsOn } from "./interactive.js";
+import { intraday, upstox } from "./intraday.js";
+import { live } from "./live.js";
+import { options, stocks } from "./options.js";
 import { fitted, print, toErr, toOut } from "./output.js";
+import { paper } from "./paper.js";
 import { selfUpdate, updateWay } from "./self-update.js";
 import { SessionHost } from "./session-host.js";
 import { stepsUI } from "./setup/SetupSteps.js";
@@ -63,6 +67,7 @@ import {
   sync,
   update,
 } from "./subcommands.js";
+import { swing } from "./swing.js";
 import { themeFrom } from "./theme.js";
 import { offerUpdate, runOnTerminal } from "./update-prompt.js";
 import { checkForUpdate, releaseLookup, skipVersion, updateSource } from "./updates.js";
@@ -98,6 +103,13 @@ async function main(argv: string[]): Promise<number> {
       : sessions(rest[0], paths);
   if (command === "sync") return sync(rest[0], paths);
   if (command === "update") return update(paths);
+  if (command === "paper") return paper(rest, Boolean(values.yes), paths);
+  if (command === "swing") return swing(rest, paths);
+  if (command === "live") return live(rest, paths);
+  if (command === "options") return options(rest, paths);
+  if (command === "upstox") return upstox(rest, paths);
+  if (command === "intraday") return intraday(rest, paths);
+  if (command === "stocks") return stocks(rest, paths);
   if (command === "login") return loginChatGPT(rest[1], paths);
   if (command === "logout") return logoutChatGPT(paths);
 

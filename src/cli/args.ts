@@ -42,6 +42,13 @@ const ARGUMENTS: Record<string, number> = {
   login: 2,
   logout: 1,
   update: 0,
+  paper: 7,
+  swing: 4,
+  live: 6,
+  options: 26,
+  upstox: 12,
+  intraday: 4,
+  stocks: 31,
 };
 /** Flags only a question (a session or -p) reads. */
 const RUN_FLAGS = ["prompt", "limit", "json", "continue", "resume", "model", "reasoning"] as const;
@@ -64,7 +71,7 @@ export function misuseOf(
       return message("cli.sayChatgpt", { app: APP_NAME, command });
     return undefined;
   }
-  if (values.yes && command !== "sessions")
+  if (values.yes && command !== "sessions" && command !== "paper")
     return message("cli.flagNotFor", { flag: "yes", command: command ?? "a question" });
   if (values.json && values.prompt === undefined) return message("cli.jsonNeedsPrompt");
   if (values.resume !== undefined && values.continue) return message("cli.resumeOrContinue");

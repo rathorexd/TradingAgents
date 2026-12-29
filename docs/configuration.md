@@ -40,6 +40,8 @@ A complete `config.json`:
 | `TAURIC_API_KEY`                                                                                  | the Tauric API key                                                                 |
 | `TRADINGAGENTS_SYNC`                                                                              | `on` or `off`, over the setting in `config.json`                                   |
 | `TRADINGAGENTS_HOME`                                                                              | one directory for configuration and data                                           |
+| `TRADINGAGENTS_MARKET`                                                                            | the home market: `in` (India, the default; see [India](india.md)) or `us`          |
+| `KITE_BIN`                                                                                        | where the Kite command line is, when it is not on the path                         |
 | `TRADINGAGENTS_NO_UPDATE_CHECK`                                                                   | any non-empty value turns off the check for a newer release                        |
 
 Settings come from the command line first, then the environment, then `config.json`.

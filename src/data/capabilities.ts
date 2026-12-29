@@ -791,8 +791,13 @@ export const MARKET_VIEWS = [
   "rate_indicators",
   "commodity_benchmarks",
   "livestock",
+  "institutional_flows",
+  "large_deals",
+  "board_meetings",
 ] as const;
 export type MarketViewName = (typeof MARKET_VIEWS)[number];
+/** The views only Indian sources serve. */
+export type IndianViewName = "institutional_flows" | "large_deals" | "board_meetings";
 /** One view: its rows, figures about the whole (breadth, the curve's date), and what it could not include. */
 export type MarketView = {
   rows: Record<string, unknown>[];
@@ -840,6 +845,40 @@ export interface PredictionMarkets {
   search(topic: string, now: Date, call?: Call): Promise<Sourced<MarketSearch>>;
 }
 
+// Options ----------------------------------------------------------------------------------------
+
+/** One option's market: prices per unit, open interest and volume in lots; null where there is none. */
+export type OptionSide = {
+  bid: number | null;
+  bid_quantity: number | null;
+  ask: number | null;
+  ask_quantity: number | null;
+  last: number | null;
+  change: number | null;
+  open_interest: number | null;
+  open_interest_change: number | null;
+  volume: number | null;
+};
+export type OptionChain = {
+  underlying: string;
+  spot: number;
+  at: string;
+  expiry: string;
+  expiries: string[];
+  /** Units in one lot. */
+  lot: number;
+  /** By strike, lowest first. */
+  rows: { strike: number; call: OptionSide | null; put: OptionSide | null }[];
+};
+export interface Options {
+  /** The options on `underlying` of one expiry, the nearest unless given. */
+  chain(
+    underlying: string,
+    query: { expiry?: string | undefined },
+    call?: Call,
+  ): Promise<Sourced<OptionChain>>;
+}
+
 // The whole set --------------------------------------------------------------------------------
 
 export type Capabilities = {
@@ -858,6 +897,7 @@ export type Capabilities = {
   instruments: Instruments;
   markets: Markets;
   predictionMarkets: PredictionMarkets;
+  options: Options;
 };
 export type Capability = keyof Capabilities;
 
@@ -878,6 +918,7 @@ export const METHODS: { readonly [Name in Capability]: readonly (keyof Capabilit
   instruments: ["search"],
   markets: ["view"],
   predictionMarkets: ["search"],
+  options: ["chain"],
 };
 
 /** A capability as a provider implements it: the same methods, answering the data alone (the router adds the rest). */

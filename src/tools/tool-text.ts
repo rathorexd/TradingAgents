@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { isCalendarDate, message } from "../contracts/index.js";
+import { homeKey, MARKET } from "../contracts/market.js";
 import type { FieldStates, Instrument, Succession } from "../data/capabilities.js";
 import { instrumentKey, isInstrumentKey, parseInstrument } from "../data/instrument-key.js";
 import type { Provenance } from "./tool.js";
@@ -54,15 +55,18 @@ export const isoDate = z
 export const instrument = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9.:_/-]{1,80}$/, "a ticker such as AAPL, or an instrument key such as fx:EURUSD")
+  .regex(/^[A-Za-z0-9.:_/&-]{1,80}$/, "a ticker such as AAPL, or an instrument key such as fx:EURUSD")
   .refine(
     isInstrumentKey,
     "a ticker such as AAPL, or a key as find_instrument gives it (fx:EURUSD, crypto:BTC-USDT)",
   )
   .describe(
-    "A US ticker such as AAPL, or an instrument key from find_instrument: future:XNYM:CL, fx:EURUSD, crypto:BTC-USDT, series:us.equity_index.sp500",
+    MARKET === "in"
+      ? "An NSE ticker such as RELIANCE, a BSE one as BSE:RELIANCE, a US one as XNAS:AAPL, or an instrument key from find_instrument: series:in.equity_index.nifty_50, fx:USDINR, future:XCEC:GC"
+      : "A US ticker such as AAPL, or an instrument key from find_instrument: future:XNYM:CL, fx:EURUSD, crypto:BTC-USDT, series:us.equity_index.sp500",
   )
-  .transform((value) => {
+  .transform((given) => {
+    const value = homeKey(given, { indices: true });
     // A bare ticker stays a ticker; a typed key is written as answers name it.
     const parsed = parseInstrument(value);
     return parsed.kind === "security" && !/^security:/i.test(value) ? parsed.id : instrumentKey(parsed);
@@ -73,9 +77,13 @@ export const symbol = z
   .string()
   .trim()
   .transform((value) => value.replace(/^security:/i, ""))
-  .pipe(z.string().regex(/^[A-Za-z0-9.:-]{1,32}$/, "a ticker such as AAPL, or MIC:SYMBOL"))
-  .describe("A US ticker such as AAPL, or MIC:SYMBOL such as XNAS:AAPL when a ticker is ambiguous")
-  .transform((value) => value.toUpperCase());
+  .pipe(z.string().regex(/^[A-Za-z0-9.:&-]{1,32}$/, "a ticker such as AAPL, or MIC:SYMBOL"))
+  .describe(
+    MARKET === "in"
+      ? "An NSE ticker such as RELIANCE, a BSE one as BSE:RELIANCE, or a US one as XNAS:AAPL"
+      : "A US ticker such as AAPL, or MIC:SYMBOL such as XNAS:AAPL when a ticker is ambiguous",
+  )
+  .transform((value) => homeKey(value.toUpperCase()));
 
 /** "Apple Inc. (security:AAPL, XNAS, USD)", with the listing's state when it is no longer listed. */
 export function instrumentLine(instrument: Instrument | null | undefined): string {

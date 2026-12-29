@@ -906,6 +906,11 @@ function usage(app: string): string {
     ["login chatgpt", "use your ChatGPT plan's models (prints an address to open)"],
     ["logout chatgpt", "sign out of ChatGPT"],
     ["update", "update to the newest release"],
+    ["paper [help]", "the paper trading account: virtual money at Indian prices, shares and options"],
+    ["live [help]", "a watcher that trades the paper account by the swing rules until stopped"],
+    ["options [help]", "option strategies: plan on prices now, test on past expiries, trade on paper"],
+    ["stocks [help]", "your own list of shares for the swing rules: add, remove, block"],
+    ["swing [help]", "swing trading rules: today's signals, backtests, and following one on paper"],
   ];
   const width = Math.max(...commands.map(([command]) => `${app} ${command}`.trimEnd().length)) + 2;
   const lines = commands.map(([command, what]) => `  ${`${app} ${command}`.trimEnd().padEnd(width)}${what}`);

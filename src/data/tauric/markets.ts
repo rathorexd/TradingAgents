@@ -6,7 +6,8 @@
  * repeats on each row (classification, listing, refresh times, precision) is left out.
  */
 
-import type { MarketView, MarketViewName } from "../capabilities.js";
+import type { IndianViewName, MarketView, MarketViewName } from "../capabilities.js";
+import { DataError } from "../errors.js";
 import type { TauricClient } from "./client.js";
 import { compact } from "./compact.js";
 import type { paths } from "./schema.generated.js";
@@ -19,7 +20,7 @@ type Json = Record<string, unknown>;
  * for the largest page its route serves.
  */
 const VIEWS: {
-  readonly [View in MarketViewName]: {
+  readonly [View in Exclude<MarketViewName, IndianViewName>]: {
     path: keyof paths;
     query?: Record<string, string | number>;
     stated?: Json;
@@ -63,7 +64,11 @@ const VIEWS: {
 };
 
 export async function marketView(client: TauricClient, view: MarketViewName, call = {}): Promise<MarketView> {
-  const { path, query = {}, stated = {} } = VIEWS[view];
+  if (!(view in VIEWS))
+    throw new DataError("unsupported", `Tauric has no ${view.replaceAll("_", " ")} view`, {
+      source: "Tauric",
+    });
+  const { path, query = {}, stated = {} } = VIEWS[view as keyof typeof VIEWS];
   const answer = (await client.marketView(path, query, call)) as Json;
   const population = answer.population as
     | {

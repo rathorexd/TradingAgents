@@ -52,6 +52,12 @@ export const STATEMENT = z.object({
   per_page: z.number(),
 });
 
+/** A large rupee amount as it is spoken of in India, so that no one has to count its zeros. */
+function inCrore(value: number, unit: string | null): string {
+  if (unit !== "INR" || Math.abs(value) < 1e7) return "";
+  return ` (${(value / 1e7).toLocaleString("en-IN", { maximumFractionDigits: 2 })} crore)`;
+}
+
 export function statementsTool(statements: Statements) {
   return defineTool({
     name: "statements",
@@ -162,7 +168,9 @@ export function statementsTool(statements: Statements) {
         const title = `${span}${period.label ? `, ${period.label}` : ""} (from ${period.filings.join("; ") || "no filing named"})${period.from_annual_report ? "; this quarter's values come from the annual report (10-K), as a fourth quarter is not filed on its own: say so when you cite them" : ""}`;
         const lines = period.lines.map((line) => {
           const value =
-            line.value === null ? "no value" : `${amount(line.value)} ${line.unit ?? ""}`.trimEnd();
+            line.value === null
+              ? "no value"
+              : `${amount(line.value)} ${line.unit ?? ""}`.trimEnd() + inCrore(line.value, line.unit);
           const filer = line.predecessor_cik ? ` [predecessor CIK ${line.predecessor_cik}]` : "";
           return `  ${line.line}: ${value}${filer}${line.notes ? ` (${line.notes})` : ""}`;
         });

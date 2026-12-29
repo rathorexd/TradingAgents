@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { message } from "../contracts/index.js";
 import { CALLS } from "../contracts/limits.js";
+import { MARKET } from "../contracts/market.js";
 import { FILING_SECTIONS, type Filings } from "../data/capabilities.js";
 import { referenceTo } from "./references.js";
 import { defineTool } from "./tool.js";
@@ -23,7 +24,7 @@ const form = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z0-9][A-Z0-9 /-]{0,11}$/, "an SEC form type such as 10-K");
+  .regex(/^[A-Z0-9][A-Z0-9 /-]{0,39}$/, "a form type such as 10-K, or words of an announcement's subject");
 
 const FILING = z.object({
   form: z.string(),
@@ -55,7 +56,15 @@ export function filingsTool(filings: Filings) {
     parallelSafe: true,
     input: z.object({
       symbol,
-      forms: z.array(form).max(8).optional().describe("Form types to list, such as 10-K, 10-Q, 8-K"),
+      forms: z
+        .array(form)
+        .max(8)
+        .optional()
+        .describe(
+          MARKET === "in"
+            ? "Words of the subjects to list, such as RESULT, DIVIDEND, RATING"
+            : "Form types to list, such as 10-K, 10-Q, 8-K",
+        ),
       limit: z.number().int().min(1).max(20).default(10),
       after: z
         .string()
