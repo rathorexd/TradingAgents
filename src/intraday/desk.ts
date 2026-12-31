@@ -11,6 +11,7 @@ import type { Minute, Upstox } from "../data/india/upstox.js";
 import { UpstoxFeed } from "../data/india/upstox-feed.js";
 import { type Luck, luckOf } from "../swing/walk.js";
 import { Book, type Outcome, outcomeOf, type Trade, testTactics } from "./book.js";
+import { Tape } from "./screen.js";
 import { minuteOf, OPEN, TACTICS, type Tactic } from "./tactics.js";
 
 const IST_MS = 5.5 * 3_600_000;
@@ -26,6 +27,15 @@ export type Tested = {
 };
 /** A tick as it is recorded: when, which share, price, size, bid, ask, the day's volume. */
 type Recorded = [number, string, number, number, number | null, number | null, number | null];
+/** What the live screen is drawn from: the tape of last prices, the tactics' accounts and what they have said. */
+export type Watching = {
+  day: string;
+  tape: Tape;
+  books: readonly Book[];
+  closes: ReadonlyMap<string, number>;
+  events: readonly string[];
+  following: boolean;
+};
 
 /** Builds minutes out of ticks and hands both to every tactic's account. */
 export class TickDriver {
@@ -306,6 +316,119 @@ export class IntradayDesk {
     return { day, ticks, outcomes: driver.books.map((book) => outcomeOf(book.tactic, book.trades, [day])) };
   }
 
+  /** The close of each share on the session before ${"`"}day${"`"}, kept so that a second look does not ask again. */
+  private async closesBefore(day: string, shares: readonly string[]): Promise<Map<string, number>> {
+    const file = join(this.home, "cache", "upstox", `closes-${day}.json`);
+    const kept = await fs.readFile(file, "utf8").then(
+      (text) => new Map(Object.entries(JSON.parse(text) as Record<string, number>)),
+      () => new Map<string, number>(),
+    );
+    const before = dayOf(Date.parse(`${day}T06:00:00Z`) - 7 * DAY_MS);
+    let added = false;
+    for (const symbol of shares) {
+      if (kept.has(symbol)) continue;
+      const days = await this.upstox.days(`XNSE:${symbol}`, before, day).catch(() => []);
+      const last = days.filter((one) => one.day < day).at(-1);
+      if (!last) continue;
+      kept.set(symbol, last.close);
+      added = true;
+    }
+    if (added) {
+      await fs.mkdir(join(this.home, "cache", "upstox"), { recursive: true });
+      await fs.writeFile(file, JSON.stringify(Object.fromEntries(kept)));
+    }
+    return kept;
+  }
+
+  /**
+   * The session as a screen: reads the ticks that ${"`"}live${"`"} records, from the day's first, puts them through the
+   * tactics again so that what they hold is known, and then follows the file as it grows. It opens no connection
+   * of its own, so it can be started and left at any time without touching the session.
+   */
+  async watch(options: {
+    day?: string | undefined;
+    /** Draw once and return, in place of following. */
+    once: boolean;
+    draw: (view: Watching) => void;
+    stopped: () => boolean;
+    wait: (ms: number) => Promise<void>;
+  }): Promise<void> {
+    const day = options.day ?? dayOf(Date.now());
+    const handle = await fs.open(join(this.home, "ticks", `${day}.jsonl`), "r").catch(() => {
+      throw new DataError(
+        "no_data",
+        `no ticks are recorded for ${day}: start "intraday live" first, in another window`,
+        { source: "Upstox" },
+      );
+    });
+    try {
+      let position = 0;
+      let rest = "";
+      const decoder = new TextDecoder();
+      const buffer = Buffer.alloc(1 << 20);
+      /** The whole lines written since the last look. */
+      const more = async (): Promise<Recorded[]> => {
+        const rows: Recorded[] = [];
+        for (;;) {
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+          if (!bytesRead) break;
+          position += bytesRead;
+          const lines = (rest + decoder.decode(buffer.subarray(0, bytesRead), { stream: true })).split("\n");
+          rest = lines.pop() ?? "";
+          for (const line of lines) if (line) rows.push(JSON.parse(line) as Recorded);
+        }
+        return rows;
+      };
+      const events: string[] = [];
+      let at = 0;
+      const driver = new TickDriver(TACTICS, (line) => {
+        events.push(`${new Date(at + IST_MS).toISOString().slice(11, 19)}  ${line}`);
+        if (events.length > 60) events.splice(0, events.length - 60);
+      });
+      const tape = new Tape();
+      const take = (rows: readonly Recorded[]) => {
+        for (const [when, symbol, price, size, bid, ask, volume] of rows) {
+          at = when;
+          const tick = {
+            price,
+            at: when,
+            bid: bid ?? undefined,
+            ask: ask ?? undefined,
+            volume: volume ?? undefined,
+          };
+          driver.flush(when - 1500);
+          driver.tick(symbol, tick);
+          tape.add({ symbol, size, ...tick }, Date.now());
+        }
+      };
+      const first = await more();
+      const closes = await this.closesBefore(day, [...new Set(first.map((row) => row[1]))]);
+      driver.startDay(day, closes);
+      take(first);
+      const view = (following: boolean): Watching => ({
+        day,
+        tape,
+        books: driver.books,
+        closes,
+        events,
+        following,
+      });
+      if (options.once || day !== dayOf(Date.now())) {
+        options.draw(view(false));
+        return;
+      }
+      while (!options.stopped()) {
+        take(await more());
+        // A minute that is over is closed by the clock too, as the session does, when the file is up to date.
+        if (Date.now() - tape.latest < 60_000) driver.flush(Date.now() - 1500);
+        options.draw(view(true));
+        await options.wait(250);
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+
   /** A recorded day's ticks through the tactics again, as they came. */
   async replay(
     day: string,
@@ -314,18 +437,12 @@ export class IntradayDesk {
       throw new DataError("no_data", `no ticks were recorded on ${day}`, { source: "Upstox" });
     });
     const driver = new TickDriver(TACTICS);
-    const closes = new Map<string, number>();
-    const before = dayOf(Date.parse(`${day}T06:00:00Z`) - 5 * DAY_MS);
     const rows = text
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Recorded);
     const shares = [...new Set(rows.map((row) => row[1]))];
-    for (const symbol of shares) {
-      const days = await this.upstox.days(`XNSE:${symbol}`, before, day).catch(() => []);
-      const last = days.filter((one) => one.day < day).at(-1);
-      if (last) closes.set(symbol, last.close);
-    }
+    const closes = await this.closesBefore(day, shares);
     driver.startDay(day, closes);
     for (const [at, symbol, price, , bid, ask, volume] of rows.sort((a, b) => a[0] - b[0])) {
       driver.flush(at - 1500);

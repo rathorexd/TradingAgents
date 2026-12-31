@@ -6,6 +6,7 @@ import { APP_NAME, errorText } from "../contracts/index.js";
 import { MARKET } from "../contracts/market.js";
 import { expiryDay } from "../contracts/option.js";
 import { DataError } from "../data/errors.js";
+import { Upstox } from "../data/india/upstox.js";
 import { managedOf, OptionDesk, SCANNED, strategyOf } from "../options/desk.js";
 import {
   compareText,
@@ -17,7 +18,9 @@ import {
   strategiesText,
   vrpText,
 } from "../options/report.js";
+import { optionFrame } from "../options/screen.js";
 import { type PastResult, STRATEGIES } from "../options/strategies.js";
+import { watchOptions } from "../options/watch.js";
 import { PaperBroker, PaperRefusal } from "../paper/broker.js";
 import { indianMarket } from "../paper/market.js";
 import { accountText } from "../paper/report.js";
@@ -44,6 +47,8 @@ const HELP = `Option strategies on NSE: planned on prices now, tested on past ex
   ${APP_NAME} options manage                         close paper options past half their most gain or half their most loss
   ${APP_NAME} options vrp NIFTY [months=36 days=7]    what options priced in against what happened, and what selling it earned
   ${APP_NAME} options replay NIFTY                   the past year replayed as if live: chosen, followed and closed day by day
+  ${APP_NAME} options watch [NIFTY]                  a live screen: the paper options leg by leg and a chain, tick by tick
+                                                     (strikes=12 expiry=05JAN27; "none" for no chain; once: printed a single time)
 
 Strategies: ${STRATEGIES.map((one) => one.id).join(", ")}.
 Single options of your own choosing: ${APP_NAME} paper buy NIFTY-29DEC26-25500-CE 1`;
@@ -119,6 +124,64 @@ export async function options(words: readonly string[], paths: Paths): Promise<n
           ...state,
         ].join("\n"),
       );
+    }
+    if (action === "watch") {
+      const words = symbol ? [symbol, ...rest] : [];
+      const once = words.some((word) => word.toLowerCase() === "once");
+      const given = named(
+        words.filter((word) => word.includes("=")),
+        ["expiry", "strikes"],
+      );
+      const name = words.find((word) => !word.includes("=") && word.toLowerCase() !== "once") ?? "NIFTY";
+      const strikes = whole(given.strikes, 12, "strikes", 40);
+      // A screen needs a terminal: into a file or a pipe it is printed once, without colours.
+      const screen = process.stdout.isTTY === true && !once;
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      if (screen) process.stdout.write("\x1b[?1049h\x1b[?25l");
+      try {
+        await watchOptions({
+          home: paths.home,
+          upstox: new Upstox({ home: paths.home }),
+          underlying: name.toLowerCase() === "none" ? undefined : name,
+          expiry: given.expiry,
+          strikes,
+          once: !screen,
+          stopped: () => stopped,
+          wait: (ms) =>
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, ms);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            }),
+          draw: (view) => {
+            const lines = optionFrame({
+              ...view,
+              now: Date.now(),
+              strikes,
+              rows: screen ? (process.stdout.rows ?? 50) : 200,
+              columns: screen ? (process.stdout.columns ?? 160) : 400,
+              colour: screen,
+            });
+            process.stdout.write(
+              screen ? `\x1b[H${lines.join("\x1b[K\n")}\x1b[K\x1b[J` : `${lines.join("\n")}\n`,
+            );
+          },
+        });
+      } finally {
+        if (screen) process.stdout.write("\x1b[?25h\x1b[?1049l");
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+      return 0;
     }
     if (!symbol) throw new Misuse(`Name the underlying: options ${action} NIFTY`);
     if (action === "chain") {

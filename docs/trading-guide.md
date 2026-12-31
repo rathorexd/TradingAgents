@@ -201,6 +201,7 @@ tradingagents-in options plan NIFTY iron-condor         # legs, cost, most it ca
 tradingagents-in options test NIFTY iron-condor         # what it made over the past year's expiries
 tradingagents-in options trade NIFTY iron-condor lots=1 # place it in the paper account
 tradingagents-in options close NIFTY                    # close every paper option on NIFTY
+tradingagents-in options watch NIFTY                    # a live screen: the paper options leg by leg and a chain, tick by tick
 tradingagents-in paper buy NIFTY-29DEC26-25500-CE 1     # one option of your choosing, in lots
 ```
 
@@ -340,6 +341,7 @@ tradingagents-in upstox feed RELIANCE SBIN # ticks as they come, for 20 seconds
 tradingagents-in intraday tactics          # the five intraday tactics
 tradingagents-in intraday test shares=40 months=6   # all of them on past one-minute candles
 tradingagents-in intraday live             # the same tactics on the live tick feed until the close
+tradingagents-in intraday watch                     # the session as a live screen, in a second window (sort=move, sort=ticks)
 tradingagents-in intraday replay 2026-12-30         # a recorded day's ticks through them again
 ```
 
@@ -378,6 +380,102 @@ it; the others lost before costs too. That is the usual finding for simple intra
 the reason these run on virtual money only. A minute-candle test is also not a tick test: within a minute the
 stop is assumed to be met before the target. The live run and its recorded ticks are the real test, and a few
 days of them prove nothing either way.
+
+## 8. The labs: what a night of testing said (30 December 2026)
+
+Three scripts test many variants of a kind of trading at once and then ask the only question that matters: does
+what looked best in the earlier part of the data still make money in the part it never saw?
+
+```sh
+bun scripts/lab-options-data.ts NIFTY   # one-minute prices of expired option contracts from Upstox (about 2 hours)
+bun scripts/lab-options.ts NIFTY        # 5,940 option strategies on them; add 325 for five lots
+bun scripts/lab-swing.ts                # 432 swing rules on 15 years of daily prices (needs scripts/lab-data.ts)
+bun scripts/lab-intraday.ts             # 144 intraday tactics on a year of one-minute candles
+```
+
+Reports are written to `~/.cache/ta-lab` (`options/report-NIFTY.txt`, `report-swing.txt`, `report-intraday.txt`).
+
+### Options: 5,940 strategies on NIFTY weekly options
+
+**The data.** Upstox keeps the one-minute prices of expired contracts. The lab reads every NIFTY weekly expiry from
+October 2024 to December 2026 (116 expiries, 555 sessions), the strikes within 4% of the index, and follows each
+trade minute by minute: entry at the price of that minute less half a spread (0.5% of the premium, five paise at
+least), the stop and target checked every minute, ₹20 brokerage an order and all statutory charges. Strikes are
+set by the at-the-money straddle's price (the move the market expects), so "1x" is one expected move away.
+
+**The families.**
+
+| family    | what it is                                                                 | variants |
+| --------- | -------------------------------------------------------------------------- | -------- |
+| condor    | iron condor / iron butterfly: premium sold both sides, wings bought         | 1,728    |
+| naked     | straddle or strangle sold for the day with a stop on each leg (needs margin; the paper account refuses it) | 360 |
+| credit    | bull put or bear call spread, the side chosen by a direction signal         | 1,296    |
+| debit     | an option or a debit spread bought in a direction (trend, first half hour, opening range) | 1,080 |
+| longvol   | straddle or strangle bought for a large move                                | 300      |
+
+Each is varied by the days before expiry (0 to 4), the time of entry, holding for the day or to expiry, the profit
+target, the stop, and whether options were dear or cheap against a forecast of the market's moves.
+
+**What it found (one lot of 65).**
+
+- Of 4,764 variants with at least 25 trades, **769 (16%) made money** over the 27 months. At five lots, where the
+  flat brokerage weighs less, 1,312 (28%).
+- The average variant of *every* family lost: condor −₹25,462, uncovered selling −₹9,487, credit spreads −₹14,564,
+  options bought −₹25,696, straddles bought −₹40,971. The loss a trade (₹140 to ₹280) is about what a trade costs
+  in charges and spread: before costs the average strategy made nothing, after costs it loses. NIFTY weekly options
+  are priced about right.
+- **Choosing by the past did not work.** Each quarter from October 2025 was traded with what had done best before
+  it: the best loss-limited variant then lost ₹6,382 over 50 trades; the twenty best together lost ₹21,076 a lot.
+  No family's choice was reliably positive.
+- Variants that did well before October 2025 and after it were few. The steadiest pocket on NIFTY: a credit
+  spread sold on the first session after the previous expiry and held to expiry, on the side *against* the last
+  day's move (+₹531 a trade a lot on average, 20 of its 24 variants positive in both halves). **The same pocket
+  on SENSEX lost** (−₹383 a trade, 1 of 24 positive in both halves), and SENSEX's own best pocket lost on NIFTY.
+  They were chance.
+- Stops and profit targets did not help on average; holding to expiry was less bad than closing the same day
+  (fewer trades, fewer charges); selling "when options are dear" was no better than selling always.
+
+**The same test on SENSEX** (116 weekly expiries, one lot of 20, strikes 500 apart) agrees: 725 of 4,764 variants
+(15%) made money, every family's average lost, and what was chosen from the past lost ₹24,086 (the best) and
+₹18,999 (the twenty best) afterwards.
+
+**What this means for the paper account.** The option positions the watcher opens are small and loss-limited, and
+that stays right: this test gives no reason to trade options larger or more often. The test covers 27 months of
+one index in a mostly calm market; calendar spreads and stock options were not tested.
+
+### Swing: 432 short-horizon rules on shares
+
+Fifteen years of daily prices, the 200 most traded shares as they stood each month, decisions on the close and
+trades at the next open, 0.22% a side. Out of sample from 2016 (each year chosen from the five before it):
+
+| 2016 to 2026, never seen by the choice              | a year | deepest fall | Sharpe |
+| --------------------------------------------------- | ------ | ------------ | ------ |
+| The ten best rules of the years before, together    | +12.4% | −28.4%       | 0.90   |
+| The best single rule                                | +7.7%  | −35.4%       | 0.56   |
+| The 200 shares held in equal parts                  | +14.8% | −48.3%       | 0.82   |
+| NIFTY 50                                            | +11.4% | −38.4%       | 0.75   |
+
+By family (the average of its rules, 2016 to 2026): breakouts to a new high +13.4% a year (Sharpe 0.77); a weekly
+rotation into the strongest +14.4% (0.66, with falls of 57%); trend by moving-average crossings +4.8%; pullbacks in
+strong shares +2.6%; **buying sharp dips −7.0%; the two-day RSI rule −4.0%**. Buying what just fell, the staple of
+short-term trading books, lost money on Indian shares once costs are paid.
+
+None of these beat the monthly portfolio of section 6 (+15.2% a year with a 24.9% fall, Sharpe 1.17, from 2019).
+Trading shares more often than monthly added costs and no return. The monthly portfolio stays the share strategy.
+
+### Intraday: 144 tactics on 40 shares
+
+A year of one-minute candles (247 sessions to 29 December 2026), each tactic with ₹10 lakh risking 0.25% a trade:
+
+- **2 of 144 made money after charges; 38 did before charges.** The two (entering in the direction of a share that
+  is 1.5% or 3% away from its day's average price) made ₹82,211 and ₹29,031 in the year, too little against their
+  swings to tell from luck.
+- Following the move beats fading it everywhere: faded variants lost ₹1.8 to ₹3 lakh *before* charges. Intraday
+  momentum is real but small: about ₹47,000 to ₹94,000 a year before charges on the best families, against
+  ₹1.3 lakh of charges for the 1,200 trades it takes.
+- Choosing on the first eight months and trading the last four: the two that stayed positive are the same two.
+
+Intraday trading of shares with simple rules does not pay its charges. The live tick run stays on virtual money.
 
 ## What paper trading does not tell you
 

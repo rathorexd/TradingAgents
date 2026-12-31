@@ -14,6 +14,7 @@ import {
 import { contractKey, contractOf, expiryDay, underlyingName } from "../src/contracts/option.js";
 import { chanceOfSkill, choose, regimeOf } from "../src/options/auto.js";
 import { managedOf, openable, type Scanned } from "../src/options/desk.js";
+import { near, OptionTape, optionFrame } from "../src/options/screen.js";
 import { forecastVolatility, realisedVolatility, vrpLines, vrpStudy } from "../src/options/vrp.js";
 import type { View } from "../src/paper/broker.js";
 import { marginOf } from "../src/paper/margin.js";
@@ -226,4 +227,56 @@ test("the premium study: a quiet market keeps the butterfly's premium, and a for
   expect(week?.managed).toBeLessThan(week?.held ?? 0);
   expect(week?.implied).toBeGreaterThan(week?.after ?? 9);
   expect(vrpLines(study.weeks)[0]).toMatchObject({ trades: 1, won: 1 });
+});
+
+test("the options screen: a spread's gain from its legs' last prices, its closing levels, and the chain around the money", () => {
+  const now = Date.parse("2026-12-30T08:00:00Z");
+  const tape = new OptionTape();
+  tape.add("NIFTY", { price: 25068, close: 25275 }, now);
+  // Bought the 25000 put at 100 and sold the 25100 put at 150, 65 units each: 50 taken in.
+  tape.add("NFO:NIFTY-05JAN27-25000-PE", { price: 110, bid: 109.5, ask: 110.5, iv: 0.127, delta: -0.4 }, now);
+  tape.add("NFO:NIFTY-05JAN27-25100-PE", { price: 150, delta: -0.5 }, now);
+  tape.add("NFO:NIFTY-05JAN27-25100-PE", { price: 155 }, now);
+  expect(tape.marks.get("NFO:NIFTY-05JAN27-25100-PE")).toMatchObject({ price: 155, way: 1, delta: -0.5 });
+  expect(near([24900, 25000, 25100, 25200, 25300], 25068, 3)).toEqual([25000, 25100, 25200]);
+  const leg = (strike: number, quantity: number, average: number) => ({
+    key: `NFO:NIFTY-05JAN27-${strike}-PE`,
+    contract: { underlying: "NIFTY", expiry: "2027-01-05", strike, kind: "PE" as const },
+    quantity,
+    average,
+  });
+  const lines = optionFrame({
+    now,
+    tape,
+    groups: [
+      {
+        underlying: "NIFTY",
+        expiry: "2027-01-05",
+        legs: [leg(25000, 65, 100), leg(25100, -65, 150)],
+        target: 1625,
+        stop: -1625,
+      },
+    ],
+    chain: { underlying: "NIFTY", expiry: "2027-01-05", strikes: [24900, 25000, 25100, 25200] },
+    strikes: 2,
+    connections: 1,
+    following: true,
+    rows: 60,
+    columns: 220,
+    colour: false,
+  });
+  // (110 - 100) x 65 on the put bought, (155 - 150) x -65 on the one sold: +650 - 325.
+  const head = lines.find((line) => line.startsWith("NIFTY 05JAN27")) ?? "";
+  expect(head).toContain("now +₹325");
+  expect(head).toContain("closed by the watcher at +₹1,625 or -₹1,625 (20% of the way to its target)");
+  expect(head).toContain("delta +7 shares");
+  expect(lines.find((line) => line.includes("BOUGHT 25000 put"))).toMatch(
+    /65\s+100\.00\s+110\.00\s+109\.50\s+110\.50\s+12\.7%\s+-0\.40\s+\+₹650/,
+  );
+  expect(lines.find((line) => line.startsWith("CHAIN"))).toContain("6 days to expiry");
+  const chain = lines
+    .slice(lines.findIndex((line) => line.startsWith("CHAIN")) + 2)
+    .filter((line) => /^\s+-|\d/.test(line));
+  expect(chain.filter((line) => / 25[01]00 /.test(line)).length).toBe(2);
+  expect(lines.some((line) => line.includes(" 24900 "))).toBe(false);
 });

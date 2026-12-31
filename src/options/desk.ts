@@ -75,7 +75,9 @@ export type Managed = {
 };
 
 /** The option positions of `view` by underlying and expiry, each with where it stands; those with a leg unpriced are left out. */
-export function managedOf(view: View): Managed[] {
+export function managedOf(view: {
+  holdings: readonly { key: string; quantity: number; average: number; price: number | null }[];
+}): Managed[] {
   const groups = new Map<
     string,
     { underlying: string; expiry: string; legs: Leg[]; cost: number; value: number }

@@ -11,6 +11,7 @@ import { TOKEN_FILE, tokenEnds, Upstox } from "../data/india/upstox.js";
 import { UpstoxFeed } from "../data/india/upstox-feed.js";
 import { LIMITS, type Outcome } from "../intraday/book.js";
 import { IntradayDesk, type Tested } from "../intraday/desk.js";
+import { frame, type Sort } from "../intraday/screen.js";
 import { TACTICS } from "../intraday/tactics.js";
 import { EXIT_USAGE } from "./args.js";
 import { print, toErr, toOut } from "./output.js";
@@ -28,6 +29,8 @@ const INTRADAY_HELP = `Intraday tactics on Upstox data: virtual money, an accoun
   ${APP_NAME} intraday tactics                    what each tactic does
   ${APP_NAME} intraday test [shares=40] [months=6]  every tactic on past one-minute candles
   ${APP_NAME} intraday live [shares=40] [norecord]  the tactics on the live tick feed until the close; ticks are recorded
+  ${APP_NAME} intraday watch [sort=move|ticks]    the session as a live screen: every share tick by tick, and what the tactics hold
+  ${APP_NAME} intraday watch 2026-12-30 [once]    a recorded day as it ended; once: the screen printed a single time
   ${APP_NAME} intraday replay 2026-12-30          a recorded day's ticks through the tactics again`;
 
 const IST_MS = 5.5 * 3_600_000;
@@ -198,6 +201,59 @@ export async function intraday(words: readonly string[], paths: Paths): Promise<
           ...played.outcomes.map(line),
         ].join("\n"),
       );
+    }
+    if (action === "watch") {
+      const lower = words.slice(1).map((word) => word.toLowerCase());
+      const day = lower.find((word) => /^\d{4}-\d{2}-\d{2}$/.test(word));
+      const sort = (lower.map((word) => /^sort=(name|move|ticks)$/.exec(word)?.[1]).find(Boolean) ??
+        "name") as Sort;
+      // A screen needs a terminal: into a file or a pipe it is printed once, without colours.
+      const screen = process.stdout.isTTY === true && !lower.includes("once");
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      // The other screen of the terminal, so that what was there before comes back; the cursor hidden.
+      if (screen) process.stdout.write("\x1b[?1049h\x1b[?25l");
+      try {
+        await desk.watch({
+          day,
+          once: !screen,
+          stopped: () => stopped,
+          wait: (ms) =>
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, ms);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            }),
+          draw: (view) => {
+            const lines = frame({
+              ...view,
+              now: Date.now(),
+              rows: screen ? (process.stdout.rows ?? 50) : 200,
+              columns: screen ? (process.stdout.columns ?? 160) : 400,
+              colour: screen || view.following,
+              sort,
+            });
+            process.stdout.write(
+              screen || view.following
+                ? `\x1b[H${lines.join("\x1b[K\n")}\x1b[K\x1b[J`
+                : `${lines.join("\n")}\n`,
+            );
+          },
+        });
+      } finally {
+        if (screen) process.stdout.write("\x1b[?25h\x1b[?1049l");
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+      return 0;
     }
     if (action === "live") {
       let stopped = false;

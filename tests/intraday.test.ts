@@ -3,9 +3,10 @@
 import { expect, test } from "bun:test";
 import type { Minute } from "../src/data/india/upstox.js";
 import { tokenEnds } from "../src/data/india/upstox.js";
-import { decodeFeed } from "../src/data/india/upstox-feed.js";
+import { decodeFeed, UpstoxFeed } from "../src/data/india/upstox-feed.js";
 import { Book, intradayCharges, LIMITS, playMinute, testTactics } from "../src/intraday/book.js";
 import { TickDriver } from "../src/intraday/desk.js";
+import { frame, Tape } from "../src/intraday/screen.js";
 import { TACTICS, type Tactic } from "../src/intraday/tactics.js";
 
 // Protocol buffers written by hand, as Upstox's feed writes them.
@@ -171,4 +172,92 @@ test("ticks become minutes, and the same tactics trade on them as on past minute
     volume: 10,
   }));
   expect(testTactics(TACTICS, new Map([["ABC", flat]])).trades.length).toBe(0);
+});
+
+test("the live screen: a share's last price, its day's change, its average price and what does not fit", () => {
+  const at = (clock: string) => Date.parse(`2026-12-30T${clock}+05:30`);
+  const tape = new Tape();
+  const tick = (symbol: string, clock: string, price: number, volume: number) =>
+    tape.add(
+      { symbol, at: at(clock), price, size: 1, bid: price - 0.05, ask: price + 0.05, volume },
+      at(clock),
+    );
+  tick("ABC", "09:15:01", 100, 1000);
+  // 300 shares at 102 and 100 at 104 since: the average of the trades seen leaves out the first tick's day volume.
+  tick("ABC", "09:15:02", 102, 1300);
+  tick("ABC", "09:15:03", 104, 1400);
+  for (const symbol of ["B", "C", "D", "E"]) tick(symbol, "09:15:04", 50, 10);
+  const quote = tape.quotes.get("ABC");
+  expect(quote?.way).toBe(1);
+  expect((quote?.value ?? 0) / (quote?.traded ?? 1)).toBeCloseTo((100 + 300 * 102 + 100 * 104) / 401, 6);
+  const view = {
+    day: "2026-12-30",
+    now: at("09:15:05"),
+    tape,
+    books: [],
+    closes: new Map([["ABC", 100]]),
+    events: ["09:15:03  orb: BUY 10 ABC"],
+    following: true,
+    colour: false,
+    sort: "name" as const,
+  };
+  const lines = frame({ ...view, rows: 60, columns: 200 });
+  expect(lines[0]).toContain("7 ticks of 5 shares");
+  expect(lines.find((line) => line.startsWith("ABC"))).toMatch(/104\.00\s+\+4\.00%\s+103\.95\s+104\.05/);
+  expect(lines.some((line) => line.includes("orb: BUY 10 ABC"))).toBe(true);
+  expect(lines.some((line) => line.includes("\x1b"))).toBe(false);
+  // A low and narrow window: rows are cut to its width, and the shares left out are counted.
+  const small = frame({ ...view, rows: 10, columns: 40, colour: true });
+  expect(small.some((line) => line.includes("and 3 more shares"))).toBe(true);
+  expect(
+    small.every(
+      (line) => line.replace(new RegExp(`${String.fromCharCode(27)}\\[[\\d;]*m`, "g"), "").length <= 40,
+    ),
+  ).toBe(true);
+});
+
+test("the feed replaces a socket that stays open but sends nothing, and asks for the same instruments again", async () => {
+  const sockets: { sent: string[]; closed: boolean }[] = [];
+  class Silent {
+    static OPEN = 1;
+    readyState = 1;
+    binaryType = "";
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    readonly record = { sent: [] as string[], closed: false };
+    constructor() {
+      sockets.push(this.record);
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    send(bytes: Uint8Array) {
+      this.record.sent.push(new TextDecoder().decode(bytes));
+    }
+    close() {
+      this.record.closed = true;
+    }
+  }
+  const real = globalThis.WebSocket;
+  globalThis.WebSocket = Silent as unknown as typeof WebSocket;
+  const said: string[] = [];
+  const feed = new UpstoxFeed(
+    async () => "wss://feed.test",
+    (line) => said.push(line),
+    40,
+  );
+  try {
+    feed.subscribe(["NSE_EQ|INE002A01018"], "full");
+    await feed.start();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[0]?.closed).toBe(true);
+    expect(sockets[1]?.sent.join("")).toContain("NSE_EQ|INE002A01018");
+    expect(said[0]).toContain("sent nothing");
+    // Each silent connection doubles the wait: far fewer than one every 40 ms.
+    expect(sockets.length).toBeLessThanOrEqual(3);
+  } finally {
+    feed.stop();
+    globalThis.WebSocket = real;
+  }
 });

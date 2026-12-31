@@ -216,12 +216,21 @@ export class UpstoxFeed {
   private closed = false;
   private attempt = 0;
   private opened: Promise<void> | undefined;
+  private watchdog: ReturnType<typeof setInterval> | undefined;
+  /** Connections in a row that were replaced for sending nothing: each doubles the silence allowed. */
+  private silences = 0;
   /** Messages and ticks read so far, and when the last came. */
   stats = { messages: 0, ticks: 0, lastAt: 0, connections: 0 };
 
+  /**
+   * `quietMs` is how long an open socket may send nothing before it is replaced: Upstox's feed can stop
+   * sending without closing. The time doubles (up to ten minutes) while the new connections stay silent
+   * too, as they do when the market is closed.
+   */
   constructor(
     private readonly address: () => Promise<string>,
     private readonly log: (line: string) => void = () => {},
+    private readonly quietMs = 30_000,
   ) {}
 
   on(listener: (tick: Tick, live: boolean) => void): () => void {
@@ -241,6 +250,7 @@ export class UpstoxFeed {
       socket.onopen = () => {
         this.attempt = 0;
         this.stats.connections++;
+        this.stats.lastAt = Date.now();
         this.send("sub");
         resolve();
       };
@@ -259,6 +269,7 @@ export class UpstoxFeed {
       }
       this.stats.messages++;
       this.stats.lastAt = Date.now();
+      if (message.type === "live" && message.ticks.length) this.silences = 0;
       Object.assign(this.segments, message.segments);
       for (const tick of message.ticks) {
         const merged = { ...this.last.get(tick.key), ...tick };
@@ -268,9 +279,37 @@ export class UpstoxFeed {
       }
     };
     socket.onclose = () => this.again();
+    this.watch();
+  }
+  /** Replace a socket that is open and has sent nothing for too long. */
+  private watch() {
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(
+      () => {
+        const allowed = Math.min(600_000, this.quietMs * 2 ** this.silences);
+        const socket = this.socket;
+        if (this.closed || !socket || Date.now() - this.stats.lastAt < allowed) return;
+        clearInterval(this.watchdog);
+        this.silences++;
+        this.log(`the feed sent nothing for ${Math.round(allowed / 1000)}s; connecting again`);
+        socket.onclose = null;
+        socket.onmessage = null;
+        try {
+          socket.close();
+        } catch {
+          // Already gone.
+        }
+        this.connect().catch((error) => {
+          this.log(`the feed could not be reached (${error instanceof Error ? error.message : error})`);
+          this.again();
+        });
+      },
+      Math.max(10, Math.min(5000, this.quietMs / 4)),
+    );
   }
   private again() {
     if (this.closed) return;
+    clearInterval(this.watchdog);
     const wait = Math.min(30_000, 1000 * 2 ** this.attempt++);
     this.log(`the feed dropped; connecting again in ${wait / 1000}s`);
     setTimeout(() => {
@@ -310,6 +349,7 @@ export class UpstoxFeed {
   }
   stop() {
     this.closed = true;
+    clearInterval(this.watchdog);
     this.socket?.close();
   }
 }
