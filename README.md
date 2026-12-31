@@ -1,3 +1,5 @@
+> **This copy adds an Indian market layer** (NSE data, paper trading, option strategies and tests, live screens) on the branch `india-trading-platform`. Start with [SETUP.md](SETUP.md); the options work is handed over in [HANDOVER.md](HANDOVER.md). Virtual money only: nothing here sends an order to a broker.
+
 <p align="center">
   <a href="https://tauric.ai/">
     <picture>
