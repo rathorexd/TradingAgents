@@ -1,146 +1,88 @@
-> **This copy adds an Indian market layer** (NSE data, paper trading, option strategies and tests, live screens) on the branch `india-trading-platform`. Start with [SETUP.md](SETUP.md); the options work is handed over in [HANDOVER.md](HANDOVER.md). Virtual money only: nothing here sends an order to a broker.
+# India Trading Platform
 
-<p align="center">
-  <a href="https://tauric.ai/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/tauric-logo-dark.svg">
-      <img src="assets/tauric-logo.svg" alt="Tauric Research" width="60%">
-    </picture>
-  </a>
-</p>
+A research and paper trading platform for the Indian stock market, by [rathorexd](https://github.com/rathorexd).
+It reads NSE data, runs AI research agents over it, tests share and option strategies on past data with real
+Indian charges, and trades them in a paper account on live prices.
 
-<p align="center">
-  <a href="https://arxiv.org/abs/2412.20138"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2412.20138-B31B1B?logo=arxiv"/></a>
-  <a href="https://x.com/TauricResearch"><img alt="X" src="https://img.shields.io/badge/X-TauricResearch-white?logo=x&amp;logoColor=white"/></a>
-  <a href="https://github.com/TauricResearch/"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-TauricResearch-14C290?logo=github&amp;logoColor=white"/></a>
-  <a href="https://www.youtube.com/@TauricResearch"><img alt="YouTube" src="https://img.shields.io/badge/YouTube-TauricResearch-FF0000?logo=youtube&amp;logoColor=white"/></a>
-  <a href="https://tauric.ai/"><img alt="Website" src="https://img.shields.io/badge/Website-tauric.ai-14C290?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiPjxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjEwIi8+PHBhdGggZD0iTTIgMTJoMjBNMTIgMmExNSAxNSAwIDAgMSAwIDIwTTEyIDJhMTUgMTUgMCAwIDAgMCAyMCIvPjwvc3ZnPg=="/></a>
-</p>
+**Virtual money only. Nothing here sends an order to a broker.**
 
-<p align="center">
-  <a href="https://tauric.ai/"><img alt="TradingAgents #1 Repository of the Day" src="https://trendshift.io/api/badge/repositories/16192" width="250" height="55"/></a>
-</p>
+## What it does
 
-<p align="center">
-  <a href="https://tauricresearch.github.io/TradingAgents/">English</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/de/">Deutsch</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/es/">Español</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/fr/">français</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/ja/">日本語</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/ko/">한국어</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/pt/">Português</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/ru/">Русский</a> |
-  <a href="https://tauricresearch.github.io/TradingAgents/zh/">中文</a>
-</p>
-
-<h1 align="center">TradingAgents: Towards Agentic Finance Research</h1>
-
-<p align="center">
-  <img src="assets/demo.gif" alt="TradingAgents researching a question in the terminal" width="100%">
-</p>
+- **Indian market data.** Quotes, price history, technicals, company results, filings, shareholding, insider
+  disclosures, corporate actions, FII/DII flows, option chains and news, from NSE and other public sources.
+- **AI research agents.** Ask a question about a company or the market and the agents gather results,
+  valuation, technicals, ownership and news, then answer with their sources.
+- **Paper trading.** An account of ₹10,00,000 in virtual money for shares and options, with Indian brokerage and
+  statutory charges, cash set aside for options sold, and limits on position size and daily loss.
+- **Option strategies.** Eleven loss-limited strategies planned on live chains, tested on past expiries, chosen
+  by market regime, opened and closed by rule, plus a study of the volatility risk premium.
+- **Strategy labs.** Thousands of option, swing and intraday variants tested at once, chosen walk-forward, so a
+  result is reported only on data the choice never saw.
+- **A live watcher.** Trades the paper account through the session: a monthly share portfolio, swing rules, and
+  option positions closed at their levels.
+- **Live screens.** Tick-by-tick screens for shares and for option positions with a live chain, on Upstox's feed.
 
 ## Quick start
 
-**1. Get an API key**
+```sh
+git clone https://github.com/rathorexd/TradingAgents.git
+cd TradingAgents
+npm ci
+alias tradingagents-in="$PWD/node_modules/.bin/bun $PWD/src/cli/main.tsx"
 
-- Sign up at [Tauric Research](https://tauric.ai/signup).
-- Create your [Tauric API key](https://tauric.ai/settings/api-keys).
-
-**2. Install**
-
-```bash
-curl -fsSL https://tauric.ai/tradingagents/install.sh | sh
+tradingagents-in options strategies            # the ready-made option strategies
+tradingagents-in options chain NIFTY           # a live option chain
+tradingagents-in options test NIFTY all        # every strategy on the past year's expiries
+tradingagents-in paper                         # the paper account
 ```
 
-Or with npm: `npm i -g @tauric/tradingagents`
+Full instructions, including the optional Upstox token for live ticks: [SETUP.md](SETUP.md).
 
-**3. Run**
+## Commands
 
-```bash
-tradingagents
-```
+| Command | What it is for |
+| --- | --- |
+| `tradingagents-in -p "question"` | one research question answered by the agents |
+| `tradingagents-in paper` | the paper account: value, holdings, orders |
+| `tradingagents-in options` | plan, test, scan, trade and watch option strategies |
+| `tradingagents-in swing` | swing rules: signals, backtests, walk-forward tests |
+| `tradingagents-in stocks` | your own list of shares |
+| `tradingagents-in live` | the watcher that trades the paper account |
+| `tradingagents-in intraday` | intraday tactics on the tick feed, and their live screen |
 
-Start your agentic finance research with Tauric!
+Each prints its own help when run with `help`.
 
-## Models
+## What the tests have said so far
 
-| Provider                                        | Needs                                      |
-| ----------------------------------------------- | ------------------------------------------ |
-| Tauric AI                                       | [Tauric API key](https://tauric.ai/signup) |
-| OpenAI, Anthropic, Google, DeepSeek, OpenRouter | their API key                              |
-| Self-hosted models (vLLM, Ollama)               | its address and model                      |
-| AI subscriptions (ChatGPT)                      | `tradingagents login chatgpt`              |
+The platform reports results after charges and out of sample, including when they lose. As of 30 December 2026:
 
-With another provider, `/login` adds a Tauric API key for filings, statements and news. See
-[docs/models.md](docs/models.md).
+- **A monthly share portfolio** is the one strategy that held up: +15.2% a year with a deepest fall of 24.9%
+  from 2019, on data its settings were not chosen on.
+- **NIFTY weekly options** look priced about right for simple rules: of 5,940 variants, the average of every
+  family lost about what a trade costs, and choosing by the past did not carry forward.
+- **Intraday tactics on shares** did not pay their charges: 2 of 144 made money in a year.
 
-## Usage
-
-Type a question and press Enter. Every figure in the answer is marked with its source, and a numbered list of
-sources follows.
-
-| Command   | Does                                                             |
-| --------- | ---------------------------------------------------------------- |
-| `/`       | Open the commands                                                |
-| `/model`  | Choose the model and how hard it reasons                         |
-| `/resume` | Resume an earlier session                                        |
-| `/export` | Save the last answer as a PDF report, or the session as Markdown |
-| `/copy`   | Copy the last answer                                             |
-| `/help`   | List every command and key                                       |
-
-Shift+Tab switches to plan mode, where the agent proposes a research plan first.
-
-## Architecture
-
-<p align="center">
-  <img src="assets/taxonomy.svg" alt="What TradingAgents can call on: the main agent's tools, its data and compute tools, its agents and its skills" width="100%">
-</p>
-
-## Agents and skills
-
-The main agent plans the research, reads what the question needs with its data tools, and works the numbers
-with its compute tools. For depth, it briefs specialist agents, each in its own context:
-
-| Agent           | Covers                                                                           |
-| --------------- | -------------------------------------------------------------------------------- |
-| Equity Research | a company's statements, filings, estimates, valuation, ownership and news        |
-| Macro Strategy  | growth, inflation, rates and the yield curve, credit, sectors, cross-asset moves |
-| Quant Research  | returns, volatility, drawdowns, correlation and beta, technical indicators       |
-| Risk Analysis   | what could make a position lose, and what would show it early                    |
-
-For a known kind of research it follows a skill:
-
-| Area      | Skills                                                                                 |
-| --------- | -------------------------------------------------------------------------------------- |
-| Companies | company snapshot, earnings preview and review, filing review, full analysis            |
-| Valuation | DCF, relative valuation, scenario analysis                                             |
-| Markets   | macro outlook, market brief, performance comparison, sector review, technical analysis |
-| Risk      | portfolio review, risk assessment, thesis review                                       |
-
-You can add your own agents and skills as Markdown files ([docs/usage.md](docs/usage.md)). TradingAgents researches
-and answers; it does not place real trades. For Indian shares it keeps a paper trading account with swing rules,
-option strategies and a live watcher: see the [trading guide](docs/trading-guide.md).
+The details and every number are in [docs/trading-guide.md](docs/trading-guide.md). Past results are not a
+promise, and paper fills are kinder than real ones.
 
 ## Documentation
 
-- [Install](docs/install.md): the installer, npm, release files and updates.
-- [Usage](docs/usage.md): the terminal, one-off questions, sessions, agents and skills, sources, sync and limits.
-- [Models](docs/models.md): providers, keys, reasoning and OpenAI-compatible servers.
-- [Configuration](docs/configuration.md): files and environment variables.
+- [SETUP.md](SETUP.md): install and how-to
+- [HANDOVER.md](HANDOVER.md): the options work, for whoever continues it
+- [docs/trading-guide.md](docs/trading-guide.md): paper trading, swing, options, the watcher, the labs
+- [docs/india.md](docs/india.md): the Indian data tools and their sources
+- [docs/paper.md](docs/paper.md): how the paper account fills orders
+- [docs/usage.md](docs/usage.md), [docs/models.md](docs/models.md), [docs/configuration.md](docs/configuration.md):
+  sessions, models and settings of the agent framework
 
-To report an issue or open a pull request, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
+## Disclaimer
 
-## Citation
+For research and education. This is not investment advice. Data comes from public websites that can be late or
+wrong. Do not trade real money on the strength of a backtest or a paper account.
 
-```bibtex
-@article{xiao2024tradingagents,
-  title={TradingAgents: Multi-agents LLM financial trading framework},
-  author={Xiao, Yijia and Sun, Edward and Luo, Di and Wang, Wei},
-  journal={arXiv preprint arXiv:2412.20138},
-  year={2024}
-}
-```
+## Licence and credits
 
-## License
-
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0: see [LICENSE](LICENSE). The agent framework this platform is built on is
+[TradingAgents](https://github.com/TauricResearch/TradingAgents) by Tauric Research, also Apache-2.0; its
+copyright notices are kept in the source files as that licence requires. The Indian market layer (data tools,
+paper trading, options, swing, intraday, labs and screens) is the work of this repository.

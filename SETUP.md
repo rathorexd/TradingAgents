@@ -1,8 +1,8 @@
 # Setup and how-to: the Indian options and paper trading work
 
-This repository is TradingAgents (Tauric Research, Apache-2.0) with an Indian market layer added on the branch
-`india-trading-platform`: NSE data tools, a paper trading account, option strategies with tests, swing rules, an
-intraday tick run and live screens. **Everything trades virtual money. Nothing here can send an order to a broker.**
+This is the India Trading Platform: NSE data tools, AI research agents, a paper trading account, option strategies
+with tests, swing rules, an intraday tick run and live screens. It is built on the open-source TradingAgents
+framework (Apache-2.0). **Everything trades virtual money. Nothing here can send an order to a broker.**
 
 - This file: getting it running and the commands you will use most.
 - [HANDOVER.md](HANDOVER.md): where the options code is, what has been tested, what was found, and what is open.
@@ -22,7 +22,6 @@ intraday tick run and live screens. **Everything trades virtual money. Nothing h
 ```sh
 git clone https://github.com/rathorexd/TradingAgents.git
 cd TradingAgents
-git checkout india-trading-platform
 npm ci
 alias tradingagents-in="$PWD/node_modules/.bin/bun $PWD/src/cli/main.tsx"
 tradingagents-in options strategies        # prints the eleven strategies: the install works
