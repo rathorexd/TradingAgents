@@ -14,6 +14,7 @@ import {
 import { contractKey, contractOf, expiryDay, underlyingName } from "../src/contracts/option.js";
 import { chanceOfSkill, choose, regimeOf } from "../src/options/auto.js";
 import { managedOf, openable, type Scanned } from "../src/options/desk.js";
+import { liveText, OptionLive, worstOf } from "../src/options/live.js";
 import { near, OptionTape, optionFrame } from "../src/options/screen.js";
 import { forecastVolatility, realisedVolatility, vrpLines, vrpStudy } from "../src/options/vrp.js";
 import type { View } from "../src/paper/broker.js";
@@ -279,4 +280,52 @@ test("the options screen: a spread's gain from its legs' last prices, its closin
     .filter((line) => /^\s+-|\d/.test(line));
   expect(chain.filter((line) => / 25[01]00 /.test(line)).length).toBe(2);
   expect(lines.some((line) => line.includes(" 24900 "))).toBe(false);
+});
+
+test("a live option tactic buys at the ask and sells at the bid, closes at its gain, and refuses a call sold alone", () => {
+  expect(worstOf([{ strike: 100, kind: "CE", side: -1, entry: 5 }])).toBe(Number.POSITIVE_INFINITY);
+  expect(
+    worstOf([
+      { strike: 100, kind: "CE", side: 1, entry: 5 },
+      { strike: 110, kind: "CE", side: -1, entry: 2 },
+    ]),
+  ).toBeCloseTo(3);
+  const said: string[] = [];
+  const live = new OptionLive({
+    strikes: [24900, 24950, 25000, 25050, 25100],
+    lot: 65,
+    say: (line) => said.push(line),
+  });
+  const at = (clock: string) => Date.parse(`2026-12-31T${clock}+05:30`);
+  const quote = (strike: number, kind: "CE" | "PE", bid: number, ask: number, now: number) =>
+    live.option(strike, kind, { price: (bid + ask) / 2, bid, ask, iv: 0.12 }, now);
+  // A quiet twenty minutes at 25,000, then a rise of 0.3% within five.
+  for (let minute = 0; minute < 20; minute++)
+    live.spot(24950, at(`10:${String(minute).padStart(2, "0")}:00`));
+  quote(25000, "CE", 99.8, 100, at("10:19:30"));
+  quote(25100, "CE", 60, 60.2, at("10:19:31"));
+  for (const [second, price] of [
+    [0, 24970],
+    [20, 24990],
+    [40, 25005],
+  ] as const)
+    live.spot(price, at(`10:20:${String(second).padStart(2, "0")}`));
+  const position = live.open.get("momentum-debit");
+  expect(position?.legs.map((leg) => [leg.side, leg.strike, leg.entry])).toEqual([
+    [1, 25000, 100],
+    [-1, 25100, 60],
+  ]);
+  expect(position?.basis).toBeCloseTo(40 * 65);
+  expect(position?.worst).toBeCloseTo(40 * 65);
+  // The spread widens to 55 at the prices it can be closed at: past +35% of the 40 paid.
+  live.spot(25005, at("10:22:00"));
+  quote(25100, "CE", 69.8, 70, at("10:22:00.200"));
+  quote(25000, "CE", 125, 125.2, at("10:22:00.400"));
+  live.spot(25006, at("10:22:02"));
+  const [trade] = live.trades;
+  expect(trade?.left).toBe("target");
+  expect(trade?.gross).toBeCloseTo((125 - 100 - (70 - 60)) * 65);
+  expect(trade?.net).toBeLessThan(trade?.gross ?? 0);
+  expect(live.open.size).toBe(0);
+  expect(liveText(live.trades, live.tactics)).toContain("momentum-debit");
 });

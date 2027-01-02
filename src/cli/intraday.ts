@@ -10,6 +10,7 @@ import { DataError } from "../data/errors.js";
 import { TOKEN_FILE, tokenEnds, Upstox } from "../data/india/upstox.js";
 import { UpstoxFeed } from "../data/india/upstox-feed.js";
 import { LIMITS, type Outcome } from "../intraday/book.js";
+import { candleChart } from "../intraday/chart.js";
 import { IntradayDesk, type Tested } from "../intraday/desk.js";
 import { frame, type Sort } from "../intraday/screen.js";
 import { TACTICS } from "../intraday/tactics.js";
@@ -31,7 +32,9 @@ const INTRADAY_HELP = `Intraday tactics on Upstox data: virtual money, an accoun
   ${APP_NAME} intraday live [shares=40] [norecord]  the tactics on the live tick feed until the close; ticks are recorded
   ${APP_NAME} intraday watch [sort=move|ticks]    the session as a live screen: every share tick by tick, and what the tactics hold
   ${APP_NAME} intraday watch 2026-12-30 [once]    a recorded day as it ended; once: the screen printed a single time
-  ${APP_NAME} intraday replay 2026-12-30          a recorded day's ticks through the tactics again`;
+  ${APP_NAME} intraday replay 2026-12-30          a recorded day's ticks through the tactics again
+  ${APP_NAME} intraday chart RELIANCE [minutes=5]  today's candles as a live chart in the terminal: a share, NIFTY,
+                                                  or an option (NIFTY-05JAN27-24600-CE); once: drawn a single time`;
 
 const IST_MS = 5.5 * 3_600_000;
 const clock = () => new Date(Date.now() + IST_MS).toISOString().slice(11, 19);
@@ -201,6 +204,87 @@ export async function intraday(words: readonly string[], paths: Paths): Promise<
           ...played.outcomes.map(line),
         ].join("\n"),
       );
+    }
+    if (action === "chart") {
+      const given = words.slice(1).find((word) => !word.includes("=") && word.toLowerCase() !== "once");
+      if (!given) {
+        toErr(`Name what to draw: ${APP_NAME} intraday chart RELIANCE\n`);
+        return EXIT_USAGE;
+      }
+      const name = given.toUpperCase();
+      // A share by its symbol; an index or an option by its own name.
+      const ours = (await client.keyOf(name)) ? name : `XNSE:${name}`;
+      if (!(await client.keyOf(ours))) {
+        toErr(`Upstox lists no ${given}.\n`);
+        return 1;
+      }
+      const length = Math.max(1, Math.min(60, numberOf(words, "minutes", 5)));
+      const screen = process.stdout.isTTY === true && !words.some((word) => word.toLowerCase() === "once");
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      if (screen) process.stdout.write("\x1b[?1049h\x1b[?25l");
+      try {
+        let minutes = await client.today(ours);
+        let [read, price, close]: [number, number | undefined, number | undefined] = [
+          Date.now(),
+          undefined,
+          undefined,
+        ];
+        let note = "";
+        for (;;) {
+          try {
+            const quote = await client.quote(ours);
+            price = quote.price;
+            close = quote.close || undefined;
+            note = "";
+          } catch (error) {
+            if (!(error instanceof DataError)) throw error;
+            note = `The price of the moment could not be read (${error.message}).`;
+          }
+          const lines = candleChart({
+            title: name,
+            minutes,
+            length,
+            price,
+            close,
+            ...(note ? { note } : {}),
+            rows: screen ? (process.stdout.rows ?? 40) : 30,
+            columns: screen ? (process.stdout.columns ?? 160) : 150,
+            colour: screen,
+          });
+          process.stdout.write(
+            screen ? `\x1b[H${lines.join("\x1b[K\n")}\x1b[K\x1b[J` : `${lines.join("\n")}\n`,
+          );
+          if (!screen || stopped) break;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 3000);
+            wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          if (stopped) break;
+          // The candles are read again every quarter of a minute; the price between them every three seconds.
+          if (Date.now() - read >= 15_000) {
+            read = Date.now();
+            minutes = await client.today(ours).catch((error) => {
+              if (!(error instanceof DataError)) throw error;
+              return minutes;
+            });
+          }
+        }
+      } finally {
+        if (screen) process.stdout.write("\x1b[?25h\x1b[?1049l");
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
+      return 0;
     }
     if (action === "watch") {
       const lower = words.slice(1).map((word) => word.toLowerCase());

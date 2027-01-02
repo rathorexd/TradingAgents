@@ -202,6 +202,10 @@ tradingagents-in options test NIFTY iron-condor         # what it made over the 
 tradingagents-in options trade NIFTY iron-condor lots=1 # place it in the paper account
 tradingagents-in options close NIFTY                    # close every paper option on NIFTY
 tradingagents-in options watch NIFTY                    # a live screen: the paper options leg by leg and a chain, tick by tick
+tradingagents-in options tactics                        # the tactics run on live ticks
+tradingagents-in options live NIFTY                     # those tactics on the live tick feed until the close (virtual, their own account)
+tradingagents-in options live NIFTY replay=2026-12-31   # a recorded day's ticks through the tactics again
+tradingagents-in intraday chart NIFTY minutes=5         # today's candles as a live chart: a share, an index or an option
 tradingagents-in paper buy NIFTY-29DEC26-25500-CE 1     # one option of your choosing, in lots
 ```
 
@@ -442,6 +446,25 @@ target, the stop, and whether options were dear or cheap against a forecast of t
 **What this means for the paper account.** The option positions the watcher opens are small and loss-limited, and
 that stays right: this test gives no reason to trade options larger or more often. The test covers 27 months of
 one index in a mostly calm market; calendar spreads and stock options were not tested.
+
+### The live option tactics on the past (31 December 2026)
+
+`bun scripts/lab-options-tactics.ts NIFTY` runs the six tactics of `options live` through the same code over the
+552 sessions of 117 weekly expiries (October 2024 to December 2026), one lot of 65, strikes 100 apart, each
+minute's close less and plus half a spread as bid and ask. **All six lost, in both halves of the period:**
+
+| tactic           | trades | won | net after charges | a trade | before charges |
+| ---------------- | ------ | --- | ----------------- | ------- | -------------- |
+| momentum-debit   | 1,470  | 34% | −₹3,53,035        | −₹240   | −₹1,70,754     |
+| fade-credit      | 508    | 43% | −₹53,266          | −₹105   | −₹427          |
+| range-condor     | 1,523  | 17% | −₹3,46,059        | −₹227   | −₹48,414       |
+| squeeze-straddle | 1,616  | 23% | −₹4,38,107        | −₹271   | −₹2,50,816     |
+| breakout-long    | 1,246  | 37% | −₹1,75,839        | −₹141   | −₹94,509       |
+| iv-spike-fly     | 494    | 61% | −₹1,46,686        | −₹297   | −₹42,780       |
+
+Charges are about ₹130 a trade at one lot, and the spread is paid on top: only fading a stretched move came out
+near nothing before charges. Their thresholds were first guesses and were not tuned; the options lab above already
+tuned thousands of such variants and found that what was chosen from the past did not hold.
 
 ### Swing: 432 short-horizon rules on shares
 

@@ -8,6 +8,8 @@ import { expiryDay } from "../contracts/option.js";
 import { DataError } from "../data/errors.js";
 import { Upstox } from "../data/india/upstox.js";
 import { managedOf, OptionDesk, SCANNED, strategyOf } from "../options/desk.js";
+import { liveText, OPTION_TACTICS } from "../options/live.js";
+import { liveOptions, replayOptions } from "../options/live-run.js";
 import {
   compareText,
   pastText,
@@ -49,6 +51,10 @@ const HELP = `Option strategies on NSE: planned on prices now, tested on past ex
   ${APP_NAME} options replay NIFTY                   the past year replayed as if live: chosen, followed and closed day by day
   ${APP_NAME} options watch [NIFTY]                  a live screen: the paper options leg by leg and a chain, tick by tick
                                                      (strikes=12 expiry=05JAN27; "none" for no chain; once: printed a single time)
+  ${APP_NAME} options tactics                        the tactics run on the live tick feed
+  ${APP_NAME} options live [NIFTY]                   those tactics on live ticks until the close: virtual money, an account
+                                                     of their own (expiry=05JAN27 strikes=12 norecord)
+  ${APP_NAME} options live NIFTY replay=2026-12-31   a recorded day's ticks through the tactics again
 
 Strategies: ${STRATEGIES.map((one) => one.id).join(", ")}.
 Single options of your own choosing: ${APP_NAME} paper buy NIFTY-29DEC26-25500-CE 1`;
@@ -124,6 +130,59 @@ export async function options(words: readonly string[], paths: Paths): Promise<n
           ...state,
         ].join("\n"),
       );
+    }
+    if (action === "tactics")
+      return print(
+        `Option tactics on the live tick feed (virtual money; each position's loss has a limit; all closed by 15:15):\n${OPTION_TACTICS.map((one) => `  ${one.id.padEnd(17)} ${one.about}`).join("\n")}`,
+      );
+    if (action === "live") {
+      const words = symbol ? [symbol, ...rest] : [];
+      const given = named(
+        words.filter((word) => word.includes("=")),
+        ["expiry", "strikes", "replay"],
+      );
+      const name = words.find((word) => !word.includes("=") && word.toLowerCase() !== "norecord") ?? "NIFTY";
+      const say = (line: string) => process.stdout.write(`${line}\n`);
+      if (given.replay) {
+        const done = await replayOptions({ home: paths.home, underlying: name, day: given.replay, say });
+        return print(
+          `\nOPTION TACTICS ${done.underlying} ${done.day} (recorded): ${done.ticks} ticks, expiry ${done.expiry}, one lot of ${done.lot}.\n${liveText(done.trades, OPTION_TACTICS)}`,
+        );
+      }
+      let stopped = false;
+      let wake = () => {};
+      const stop = () => {
+        stopped = true;
+        wake();
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+      try {
+        const done = await liveOptions({
+          home: paths.home,
+          upstox: new Upstox({ home: paths.home }),
+          underlying: name,
+          expiry: given.expiry,
+          strikes: whole(given.strikes, 12, "strikes", 40),
+          record: !words.some((word) => word.toLowerCase() === "norecord"),
+          say,
+          stopped: () => stopped,
+          wait: (ms) =>
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, ms);
+              wake = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            }),
+        });
+        return print(
+          `\nOPTION TACTICS ${done.underlying} ${done.day}: ${done.ticks} ticks, expiry ${done.expiry}, one lot of ${done.lot}.\n${liveText(done.trades, OPTION_TACTICS)}\nThe trades are in ${paths.home}/options-live/${done.day}-${done.underlying}.json.`,
+        );
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+      }
     }
     if (action === "watch") {
       const words = symbol ? [symbol, ...rest] : [];
