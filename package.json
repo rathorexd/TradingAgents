@@ -52,7 +52,7 @@
     "string-width": "9.0.0",
     "unpdf": "3.1.0",
     "uuid": "14.0.3",
-    "wrap-ansi": "10.0.2",
+    "wrap-ansi": "11.0.0",
     "yahoo-finance2": "4.0.6",
     "yaml": "2.9.1",
     "zod": "4.6.7"
